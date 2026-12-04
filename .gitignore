@@ -6,3 +6,6 @@ server/photos/
 server/sessions/
 server/data/
 publish/
+
+# Pengaturan khusus VPS (dibuat manual di VPS, lihat DEPLOY.md)
+.env

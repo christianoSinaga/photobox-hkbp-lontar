@@ -1,0 +1,14 @@
+.git
+.vscode
+**/node_modules
+**/bin
+**/obj
+publish
+tools
+*.md
+
+# Hasil build lama dan data lokal laptop tidak boleh ikut ke image.
+server/wwwroot
+server/photos
+server/sessions
+server/data

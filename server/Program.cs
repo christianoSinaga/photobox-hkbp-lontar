@@ -9,9 +9,18 @@ const long MaxPhotoBytes = 20 * 1024 * 1024;
 const int MaxPhotosPerSession = 30;
 
 var builder = WebApplication.CreateBuilder(args);
+// ListenAnyIP=true hanya untuk Docker: di dalam container server harus menerima koneksi dari luar container.
+// Yang membatasi akses tetap port mapping di docker-compose.yml (port 4000 hanya 127.0.0.1 di VPS).
+var listenAnyIp = builder.Configuration.GetValue<bool>("ListenAnyIP");
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
-    // Hanya loopback. Port 3000 dibuka ke internet lewat VS Code Ports, bukan lewat bind ke LAN.
+    if (listenAnyIp)
+    {
+        kestrel.ListenAnyIP(AdminPort);
+        kestrel.ListenAnyIP(PublicPort);
+        return;
+    }
+    // Laptop: hanya loopback. Port 3000 dibuka ke internet lewat VS Code Ports, bukan lewat bind ke LAN.
     kestrel.ListenLocalhost(AdminPort);
     kestrel.ListenLocalhost(PublicPort);
 });

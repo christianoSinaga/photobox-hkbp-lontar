@@ -1,0 +1,41 @@
+# Menjalankan photobox di VPS. Panduan lengkap: DEPLOY.md
+#
+#   docker compose up -d --build
+#
+# Model dua port tetap berlaku:
+# - Port 4000 (ADMIN, tanpa login) HANYA terbuka untuk VPS itu sendiri (127.0.0.1).
+#   Akses dari laptop lewat SSH tunnel. JANGAN hapus "127.0.0.1:" di bawah.
+# - Port 3000 (PUBLIK) tidak dibuka langsung; Caddy meneruskannya ke internet di port 80/443.
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Nama folder sesi memakai jam lokal (WIB), bukan UTC.
+      TZ: Asia/Jakarta
+    volumes:
+      - photobox-data:/data
+    ports:
+      - "127.0.0.1:4000:4000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Domain untuk halaman download tamu (HTTPS otomatis), atau ":80" untuk HTTP lewat IP VPS.
+      PHOTOBOX_SITE: ${PHOTOBOX_SITE:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  photobox-data:
+  caddy-data:
+  caddy-config:

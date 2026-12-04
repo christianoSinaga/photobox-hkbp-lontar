@@ -22,6 +22,9 @@ Kestrel mendengarkan di `http://localhost:4000` dan `http://localhost:3000`.
   Port 4000 TIDAK PERNAH boleh Public, karena tidak ada autentikasi di aplikasi.
 - Port 3000 = PUBLIK, di-forward ke internet lewat VS Code Ports (Dev Tunnels).
   Hanya boleh mengakses route `/p/{id}`, `/f/{id}`, `/d/{id}`, dan `/s/{id}`.
+- Di VPS (Docker, lihat `DEPLOY.md`): server memakai `ListenAnyIP=true` di dalam container, port 4000 hanya
+  di-publish ke `127.0.0.1` host dan diakses lewat SSH tunnel, port 3000 tidak di-publish dan hanya dijangkau
+  Caddy (reverse proxy, port 80/443). Jangan pernah mem-publish port 4000 tanpa `127.0.0.1:`.
 - Penjagaan dilakukan di middleware berdasarkan `HttpContext.Connection.LocalPort`.
   Request lewat port 3000 ke path lain wajib mendapat 404, termasuk file statis Vue.
 - Jangan pernah mengandalkan header Host untuk penjagaan ini.
@@ -95,7 +98,9 @@ otomatis disimpan) → upload foto berbingkai + 8 foto asli → `POST /api/sessi
 - Tema Natal: merah, putih, hijau tua, emas. Tetap bersih dan tidak ramai.
 
 ## Jangan lakukan
-- Jangan tambahkan upload cloud, database, autentikasi, atau Docker.
+- Jangan tambahkan upload cloud, database, atau autentikasi.
+- Docker hanya untuk deploy ke VPS (`Dockerfile`, `docker-compose.yml`, `deploy/Caddyfile`). Cara laptop
+  (`build.cmd` / `start.cmd`) tetap harus jalan tanpa Docker.
 - Jangan tambahkan dependency baru tanpa menjelaskan alasannya terlebih dahulu.
 - Jangan pakai UI framework berat (Vuetify, dsb.); cukup CSS biasa atau scoped CSS.
 - Jangan ubah kontrak API dan model dua port di atas.
@@ -103,3 +108,4 @@ otomatis disimpan) → upload foto berbingkai + 8 foto asli → `POST /api/sessi
 ## Perintah
 - Dev: `cd server && dotnet run`, lalu `cd web && npm run dev`, buka http://localhost:5173
 - Build: `cd web && npm run build`, lalu `cd server && dotnet publish -c Release -o ../publish`
+- VPS: `docker compose up -d --build` (data di volume `photobox-data` → `/data`). Panduan: `DEPLOY.md`.
