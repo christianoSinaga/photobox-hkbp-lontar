@@ -44,17 +44,24 @@ else if (listenAnyIp)
     app.Logger.LogWarning("AdminSecret kosong: port admin {Port} TANPA kunci. Hanya aman jika di-publish ke 127.0.0.1.", AdminPort);
 
 // \z, bukan $, supaya path yang diakhiri newline tidak lolos.
-var publicPathRegex = new Regex(@"^/[pfds]/[a-f0-9]{16}\z", RegexOptions.CultureInvariant);
+// GET: halaman/foto tamu, editor tamu (/e/{sesi}, /e/{sesi}/session) dan aset editor tamu (/g/...).
+var publicGetRegex = new Regex(
+    @"^/(?:[pfds]/[a-f0-9]{16}|e/[a-f0-9]{16}(?:/session)?|g/[A-Za-z0-9][A-Za-z0-9._/-]*)\z",
+    RegexOptions.CultureInvariant);
+// POST: hanya simpan hasil edit tamu (server tetap menolak jika izin edit sesi itu tidak aktif).
+var publicPostRegex = new Regex(@"^/e/[a-f0-9]{16}/bingkai\z", RegexOptions.CultureInvariant);
 
-// Batas keamanan: port publik hanya boleh GET /p, /f, /d, /s. Selain itu 404, termasuk file statis Vue.
+// Batas keamanan: port publik hanya boleh route tamu di atas. Selain itu 404, termasuk aplikasi Vue admin.
 // Penjagaan berdasarkan port lokal koneksi, tidak pernah berdasarkan header Host.
 app.Use(async (ctx, next) =>
 {
     var port = ctx.Connection.LocalPort;
     if (port == PublicPort)
     {
-        var allowed = HttpMethods.IsGet(ctx.Request.Method)
-            && publicPathRegex.IsMatch(ctx.Request.Path.Value ?? "");
+        var path = ctx.Request.Path.Value ?? "";
+        var allowed = !path.Contains("..", StringComparison.Ordinal) && (
+            HttpMethods.IsGet(ctx.Request.Method) ? publicGetRegex.IsMatch(path)
+            : HttpMethods.IsPost(ctx.Request.Method) && publicPostRegex.IsMatch(path));
         if (!allowed)
         {
             ctx.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -136,39 +143,10 @@ api.MapPut("/config", (ConfigDto body) =>
 
 api.MapPost("/photos", async (HttpContext ctx) =>
 {
-    var mediaType = ctx.Request.ContentType?.Split(';', 2)[0].Trim();
-    if (!string.Equals(mediaType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
-        return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    var (jpeg, error) = await ReadJpegBodyAsync(ctx);
+    if (error is not null) return error;
 
-    var sizeFeature = ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();
-    if (sizeFeature is { IsReadOnly: false }) sizeFeature.MaxRequestBodySize = MaxPhotoBytes;
-    if (ctx.Request.ContentLength > MaxPhotoBytes)
-        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-
-    // Upload dari tablet lewat tunnel bisa tersendat sebentar saat sinyal naik-turun.
-    // Default Kestrel memutus koneksi di bawah 240 B/s setelah 5 detik; untuk foto dibuat lebih sabar.
-    var rateFeature = ctx.Features.Get<IHttpMinRequestBodyDataRateFeature>();
-    if (rateFeature is not null)
-        rateFeature.MinDataRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(bytesPerSecond: 100, gracePeriod: TimeSpan.FromSeconds(30));
-
-    using var buffer = new MemoryStream();
-    try
-    {
-        await ctx.Request.Body.CopyToAsync(buffer, ctx.RequestAborted);
-    }
-    catch (BadHttpRequestException e)
-    {
-        // 413 = terlalu besar, 408 = koneksi terlalu lambat/terputus. Aplikasi menampilkan tombol Coba Lagi.
-        app.Logger.LogWarning("Upload foto gagal ({Status}): {Message}", e.StatusCode, e.Message);
-        return Results.StatusCode(e.StatusCode);
-    }
-
-    var bytes = buffer.GetBuffer();
-    var length = (int)buffer.Length;
-    if (length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF)
-        return Results.BadRequest(new { error = "Body bukan file JPEG." });
-
-    var id = await store.SaveAsync(bytes.AsMemory(0, length), ctx.RequestAborted);
+    var id = await store.SaveAsync(jpeg, ctx.RequestAborted);
     var baseUrl = config.PublicBaseUrl;
     return Results.Ok(new PhotoCreated(id, baseUrl is null ? null : $"{baseUrl}/p/{id}"));
 });
@@ -192,7 +170,16 @@ api.MapPost("/sessions", (SessionRequest body) =>
 
 api.MapGet("/sessions", (int? limit) =>
     store.ListSessions(Math.Clamp(limit ?? 60, 1, 500))
-        .Select(s => new SessionInfo(s.Id, s.Main.Id, s.Photos.Count, s.CreatedAt)));
+        .Select(s => new SessionInfo(s.Id, s.Main.Id, s.Photos.Count, s.CreatedAt, s.EditAllowed, s.EditsUsed)));
+
+// Admin mengizinkan (atau mencabut izin) tamu mengedit sendiri lewat link sesinya.
+api.MapPut("/sessions/{id}/edit", async (string id, EditPermissionRequest body) =>
+{
+    var session = PhotoIds.IsValid(id) ? await store.SetEditAllowedAsync(id, body.Allowed) : null;
+    return session is null
+        ? Results.NotFound()
+        : Results.Ok(new EditPermission(session.EditAllowed, session.EditsUsed, PhotoStore.MaxGuestEdits));
+});
 
 // ---------- Publik (port 3000, juga bisa diakses dari port 4000) ----------
 
@@ -200,8 +187,53 @@ app.MapGet("/s/{id}", (string id) =>
 {
     var session = PhotoIds.IsValid(id) ? store.GetSession(id) : null;
     if (session is null || store.GetPhotoPath(session.Main.Id) is null) return Results.NotFound();
-    var photoIds = session.Photos.Select(p => p.Id).Where(p => store.GetPhotoPath(p) is not null).ToList();
-    return Results.Content(PublicPage.RenderSession(session.Main.Id, photoIds), "text/html; charset=utf-8");
+    List<string> Existing(IEnumerable<StoredPhoto> photos) =>
+        photos.Select(p => p.Id).Where(p => store.GetPhotoPath(p) is not null).ToList();
+    return Results.Content(
+        PublicPage.RenderSession(
+            session.Id,
+            session.Main.Id,
+            Existing(session.Photos),
+            Existing(Enumerable.Reverse(session.PreviousMains ?? [])),
+            GuestEditsLeft(session)),
+        "text/html; charset=utf-8");
+});
+
+// ---------- Edit oleh tamu (hanya jika admin memberi izin untuk sesi itu) ----------
+
+// Halaman editor tamu (hasil build web/guest.html di wwwroot/g). Tanpa izin: kembali ke halaman sesi.
+app.MapGet("/e/{id}", (string id) =>
+{
+    var session = PhotoIds.IsValid(id) ? store.GetSession(id) : null;
+    if (session is null) return Results.NotFound();
+    if (GuestEditsLeft(session) == 0) return Results.Redirect($"/s/{id}");
+    var page = Path.Combine(app.Environment.WebRootPath ?? "", "g", "guest.html");
+    return File.Exists(page) ? Results.File(page, "text/html; charset=utf-8") : Results.NotFound();
+});
+
+app.MapGet("/e/{id}/session", (string id, HttpContext ctx) =>
+{
+    var session = PhotoIds.IsValid(id) ? store.GetSession(id) : null;
+    if (session is null) return Results.NotFound();
+    ctx.Response.Headers.CacheControl = "no-store";
+    var photos = session.Photos.Select(p => p.Id).Where(p => store.GetPhotoPath(p) is not null).ToList();
+    return Results.Ok(new GuestSession(GuestEditsLeft(session) > 0, GuestEditsLeft(session), session.Main.Id, photos));
+});
+
+app.MapPost("/e/{id}/bingkai", async (string id, HttpContext ctx) =>
+{
+    if (!PhotoIds.IsValid(id)) return Results.NotFound();
+    var (jpeg, error) = await ReadJpegBodyAsync(ctx);
+    if (error is not null) return error;
+
+    var (result, session) = await store.SaveGuestEditAsync(id, jpeg, ctx.RequestAborted);
+    return result switch
+    {
+        GuestEditResult.Ok => Results.Ok(new GuestEditSaved(session!.Main.Id, GuestEditsLeft(session))),
+        GuestEditResult.NotAllowed => Results.Json(
+            new { error = "Izin edit untuk foto ini sudah tidak aktif." }, statusCode: StatusCodes.Status403Forbidden),
+        _ => Results.NotFound(),
+    };
 });
 
 app.MapGet("/p/{id}", (string id) =>
@@ -224,6 +256,48 @@ app.MapGet("/d/{id}", (string id) =>
 
 app.Run();
 
+static int GuestEditsLeft(SessionManifest s) =>
+    s.EditAllowed ? Math.Max(0, PhotoStore.MaxGuestEdits - s.EditsUsed) : 0;
+
+/// <summary>
+/// Baca body JPEG (upload admin dan hasil edit tamu): cek Content-Type, ukuran maksimal, dan tanda tangan JPEG.
+/// Mengembalikan isi file, atau hasil error yang langsung dikirim ke klien.
+/// </summary>
+async Task<(ReadOnlyMemory<byte> Jpeg, IResult? Error)> ReadJpegBodyAsync(HttpContext ctx)
+{
+    var mediaType = ctx.Request.ContentType?.Split(';', 2)[0].Trim();
+    if (!string.Equals(mediaType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
+        return (default, Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+
+    var sizeFeature = ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();
+    if (sizeFeature is { IsReadOnly: false }) sizeFeature.MaxRequestBodySize = MaxPhotoBytes;
+    if (ctx.Request.ContentLength > MaxPhotoBytes)
+        return (default, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+
+    // Upload lewat internet bisa tersendat sebentar saat sinyal naik-turun.
+    // Default Kestrel memutus koneksi di bawah 240 B/s setelah 5 detik; untuk foto dibuat lebih sabar.
+    var rateFeature = ctx.Features.Get<IHttpMinRequestBodyDataRateFeature>();
+    if (rateFeature is not null)
+        rateFeature.MinDataRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(bytesPerSecond: 100, gracePeriod: TimeSpan.FromSeconds(30));
+
+    using var buffer = new MemoryStream();
+    try
+    {
+        await ctx.Request.Body.CopyToAsync(buffer, ctx.RequestAborted);
+    }
+    catch (BadHttpRequestException e)
+    {
+        // 413 = terlalu besar, 408 = koneksi terlalu lambat/terputus. Aplikasi menampilkan tombol Coba Lagi.
+        app.Logger.LogWarning("Upload foto gagal ({Status}): {Message}", e.StatusCode, e.Message);
+        return (default, Results.StatusCode(e.StatusCode));
+    }
+
+    var bytes = buffer.ToArray();
+    if (bytes.Length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF)
+        return (default, Results.BadRequest(new { error = "Body bukan file JPEG." }));
+    return (bytes, null);
+}
+
 static bool TryNormalizeBaseUrl(string? input, out string? normalized)
 {
     normalized = null;
@@ -239,7 +313,11 @@ record ConfigDto(string? PublicBaseUrl);
 record PhotoCreated(string Id, string? Url);
 record PhotoInfo(string Id, DateTime CreatedAt);
 record SessionRequest(string? Main, List<string>? Photos);
-record SessionInfo(string Id, string Main, int PhotoCount, DateTime CreatedAt);
+record SessionInfo(string Id, string Main, int PhotoCount, DateTime CreatedAt, bool EditAllowed, int EditsUsed);
+record EditPermissionRequest(bool Allowed);
+record EditPermission(bool EditAllowed, int EditsUsed, int MaxEdits);
+record GuestSession(bool Allowed, int EditsLeft, string Main, List<string> Photos);
+record GuestEditSaved(string Main, int EditsLeft);
 
 /// <summary>URL publik disimpan di memori dan di disk, supaya tetap ada setelah server restart.</summary>
 sealed class ConfigStore
@@ -288,27 +366,45 @@ static class PublicPage
           <p class="hint"><strong>Pengguna iPhone:</strong> tekan lama foto di atas, lalu pilih <strong>Simpan ke Foto</strong>.</p>
         """);
 
-    public static string RenderSession(string mainId, IReadOnlyList<string> photoIds)
+    /// <param name="previousMainIds">Versi foto berbingkai sebelumnya, dari yang terbaru.</param>
+    /// <param name="editsLeft">Sisa jatah simpan edit tamu; 0 = tombol edit tidak ditampilkan.</param>
+    public static string RenderSession(
+        string sessionId, string mainId, IReadOnlyList<string> photoIds,
+        IReadOnlyList<string> previousMainIds, int editsLeft)
     {
-        var items = string.Concat(photoIds.Select((id, i) => $$"""
+        static string Grid(IEnumerable<string> ids, string altPrefix) => string.Concat(ids.Select((id, i) => $$"""
                 <figure>
-                  <a href="/f/{{id}}"><img src="/f/{{id}}" alt="Foto {{i + 1}}" loading="lazy"></a>
+                  <a href="/f/{{id}}"><img src="/f/{{id}}" alt="{{altPrefix}} {{i + 1}}" loading="lazy"></a>
                   <a class="btn small" href="/d/{{id}}" download="natal-naposo-{{id}}.jpg">Download</a>
                 </figure>
 
             """));
+
+        var edit = editsLeft <= 0 ? "" : $$"""
+              <a class="btn outline" href="/e/{{sessionId}}">Edit Foto Sendiri</a>
+              <p class="note">Kamu boleh menyimpan hasil edit {{editsLeft}} kali lagi. Foto sebelumnya tetap tersimpan.</p>
+            """;
         var others = photoIds.Count == 0 ? "" : $$"""
               <h2>Semua foto ({{photoIds.Count}})</h2>
               <p class="note">Foto asli tanpa bingkai. Sentuh foto untuk melihat ukuran penuh.</p>
               <div class="grid">
-            {{items}}
+            {{Grid(photoIds, "Foto")}}
+              </div>
+            """;
+        var previous = previousMainIds.Count == 0 ? "" : $$"""
+              <h2>Versi sebelumnya ({{previousMainIds.Count}})</h2>
+              <p class="note">Foto berbingkai sebelum diedit, dari yang terbaru.</p>
+              <div class="grid">
+            {{Grid(previousMainIds, "Versi")}}
               </div>
             """;
         return Layout($$"""
               <img class="photo" src="/f/{{mainId}}" alt="Foto Natal Remaja Naposo">
               <a class="btn" href="/d/{{mainId}}" download="natal-naposo-{{mainId}}.jpg">Download Foto</a>
+            {{edit}}
               <p class="hint"><strong>Pengguna iPhone:</strong> tekan lama foto, lalu pilih <strong>Simpan ke Foto</strong>.</p>
             {{others}}
+            {{previous}}
             """);
     }
 
@@ -321,6 +417,7 @@ static class PublicPage
         <meta name="robots" content="noindex, nofollow">
         <meta name="theme-color" content="#0c1612">
         <title>Foto Natal Remaja Naposo · HKBP Lontar 2026</title>
+        {{Brand.FaviconLink}}
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap">
@@ -348,6 +445,8 @@ static class PublicPage
             font-size: 1.05rem; font-weight: 700;
           }
           .btn:active { opacity: .85; }
+          .btn.outline { background: transparent; color: var(--gold); border: 1px solid var(--gold); margin-top: 12px; }
+          .btn.outline + .note { margin-top: 8px; }
           .btn.small {
             margin-top: 8px; padding: 10px; border-radius: 10px; font-size: .9rem;
             background: transparent; color: var(--text); border: 1px solid rgba(244,241,234,.22);

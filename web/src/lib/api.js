@@ -70,6 +70,14 @@ export const createSession = (main, photos) =>
 
 export const listSessions = () => request('/api/sessions')
 
+/** Izinkan/cabut izin tamu mengedit sesi sendiri. Respons: { editAllowed, editsUsed, maxEdits }. */
+export const setSessionEdit = (id, allowed) =>
+  request(`/api/sessions/${id}/edit`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ allowed }),
+  })
+
 export const publicPageUrl = (baseUrl, id) => (baseUrl ? `${baseUrl}/p/${id}` : null)
 
 export const publicSessionUrl = (baseUrl, id) => (baseUrl ? `${baseUrl}/s/${id}` : null)

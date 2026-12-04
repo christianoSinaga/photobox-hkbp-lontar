@@ -20,7 +20,8 @@ Kestrel mendengarkan di `http://localhost:4000` dan `http://localhost:3000`.
 - Port 4000 = ADMIN. Menyajikan aplikasi Vue dan semua `/api/*`. Di laptop tanpa kunci (hanya localhost).
   Port 4000 boleh dibuka ke internet HANYA jika `AdminSecret` diisi (lihat "Kunci admin") dan HANYA lewat HTTPS.
 - Port 3000 = PUBLIK, di-forward ke internet lewat VS Code Ports (Dev Tunnels).
-  Hanya boleh mengakses route `/p/{id}`, `/f/{id}`, `/d/{id}`, dan `/s/{id}`.
+  Hanya boleh mengakses: GET `/p/{id}`, `/f/{id}`, `/d/{id}`, `/s/{id}`, `/e/{id}`, `/e/{id}/session`,
+  GET aset editor tamu di `/g/...` (tanpa `..`), dan POST `/e/{id}/bingkai`. Aplikasi admin dan `/api` tetap 404.
 - Di VPS (Docker, lihat `DEPLOY.md`): server memakai `ListenAnyIP=true` di dalam container. Caddy (port 80/443,
   HTTPS otomatis) meneruskan `PHOTOBOX_SITE` ke port 3000 dan `PHOTOBOX_ADMIN_SITE` ke port 4000.
   Port 4000 mentah hanya di-publish ke `127.0.0.1` host (cadangan via SSH tunnel); jangan pernah `"4000:4000"`.
@@ -48,15 +49,25 @@ Admin (port 4000):
 - `POST /api/sessions`: body `{ "main": string, "photos": string[] }` berisi id foto yang sudah di-upload
   (`main` = foto berbingkai, `photos` = semua foto asli sesi itu). Respons: `{ "id": string, "url": string | null }`;
   `url` mengarah ke `/s/{id}`, atau null jika URL publik belum diatur.
-- `GET /api/sessions`: daftar sesi terbaru (id, main, photoCount, createdAt), untuk galeri operator.
+- `GET /api/sessions`: daftar sesi terbaru (id, main, photoCount, createdAt, editAllowed, editsUsed), untuk galeri operator.
+- `PUT /api/sessions/{id}/edit`: body `{ "allowed": bool }`. Izinkan/cabut izin tamu mengedit sendiri.
+  Respons `{ "editAllowed", "editsUsed", "maxEdits" }`. Menyalakan izin lagi mengulang jatah ke 0.
 
 Publik (port 3000):
 - `GET /p/{id}`: halaman HTML mobile-friendly berisi foto, tombol "Download Foto",
   dan petunjuk untuk iPhone (tekan lama lalu Simpan ke Foto).
 - `GET /f/{id}`: file JPEG inline.
 - `GET /d/{id}`: file JPEG sebagai attachment, nama file `natal-naposo-{id}.jpg`.
-- `GET /s/{id}`: halaman sesi berisi foto berbingkai + tombol "Download Foto", lalu semua foto asli
-  sesi itu, masing-masing dengan tombol Download.
+- `GET /s/{id}`: halaman sesi berisi foto berbingkai + tombol "Download Foto", tombol "Edit Foto Sendiri"
+  (hanya jika izin edit aktif), semua foto asli sesi itu, dan "Versi sebelumnya" (foto berbingkai lama).
+
+Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `PhotoStore.MaxGuestEdits` = 5 kali simpan):
+- `GET /e/{id}`: halaman editor tamu (`wwwroot/g/guest.html`); tanpa izin di-redirect ke `/s/{id}`.
+- `GET /e/{id}/session`: `{ "allowed", "editsLeft", "main", "photos": string[] }`.
+- `POST /e/{id}/bingkai`: JPEG mentah hasil edit. Respons `{ "main", "editsLeft" }`; 403 jika izin tidak aktif.
+  Setelah jatah habis, izin otomatis mati.
+- Editor tamu dibuild terpisah (`web/guest.html`, `web/vite.guest.config.js`, base `/g/`) supaya port publik
+  tidak pernah menyajikan kode aplikasi admin. `npm run build` menjalankan kedua build.
 
 ## Aturan data
 - ID foto: 16 karakter hex huruf kecil dari `RandomNumberGenerator`. Validasi dengan regex `^[a-f0-9]{16}$`
@@ -68,7 +79,9 @@ Publik (port 3000):
 - URL publik tetap memakai id foto; lokasi file dicari lewat indeks di memori yang dibangun saat server menyala.
   Foto yang sudah masuk sesi tidak boleh dipakai di sesi lain.
 - Id sesi memakai format dan validasi yang sama dengan id foto. Isi `session.json` divalidasi ulang saat dibaca:
-  semua id lolos regex dan nama file harus `bingkai.jpg` atau `foto-NN.jpg` (tidak bisa keluar folder).
+  semua id lolos regex dan nama file harus `bingkai.jpg`, `bingkai-edit-NN.jpg`, atau `foto-NN.jpg` (tidak bisa keluar folder).
+- Hasil edit tamu disimpan sebagai `bingkai-edit-NN.jpg` dan menjadi `main`; versi sebelumnya masuk `previousMains`.
+  `bingkai.jpg` asli dari kiosk tidak pernah ditimpa. `session.json` ditulis lewat file sementara (atomik).
 - Sesi format lama (`server/sessions/{id}.json` + foto di `server/photos/`) dipindahkan otomatis ke format folder
   saat server menyala.
 - Satu-satunya halaman publik yang menampilkan lebih dari satu foto adalah `/s/{id}`, dan isinya hanya

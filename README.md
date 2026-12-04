@@ -138,6 +138,24 @@ otomatis kembali memakainya.
 
 ---
 
+## 6a. Tamu ingin mengedit fotonya sendiri di HP
+
+Secara default tamu hanya bisa melihat dan mengunduh. Jika tamu meminta:
+
+1. Buka **Pengaturan Operator** → **Galeri sesi**, lalu sentuh foto tamu tersebut.
+2. Nyalakan **"Izinkan tamu mengedit sendiri"**. Di galeri, sesi itu ditandai **Edit aktif**.
+3. Minta tamu membuka lagi link fotonya (atau scan ulang QR). Akan muncul tombol **Edit Foto Sendiri**.
+   Tamu bisa memilih bingkai, foto, posisi, dan filter, lalu menyimpan.
+
+Ketentuan:
+- Tamu boleh menyimpan hasil edit **maksimal 5 kali**. Setelah itu izin otomatis mati.
+  Nyalakan lagi jika tamu masih ingin mengedit (jatahnya kembali 5).
+- Foto asli dari photobox **tidak pernah hilang**: tetap ada di bagian **Versi sebelumnya** di halaman tamu,
+  dan di folder sesinya sebagai `bingkai.jpg` (hasil edit disimpan sebagai `bingkai-edit-01.jpg`, dst.).
+- Matikan saklar kapan saja untuk mencabut izin.
+
+---
+
 ## 7. Menambah template (bingkai) baru
 
 Setiap template terdiri dari **dua file** di folder `web/public/templates/`:

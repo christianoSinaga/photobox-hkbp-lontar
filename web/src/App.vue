@@ -866,28 +866,42 @@ video {
   color: var(--text-muted);
 }
 
+/*
+ * Hitung mundur dan "Ganti gaya" sengaja di pinggir, bukan di tengah,
+ * supaya tamu tetap bisa melihat pose dan wajahnya sendiri di preview.
+ */
 .countdown,
 .next-pose {
   position: absolute;
-  inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
   pointer-events: none;
   /* Di atas lapisan flash, supaya tidak tertutup putih saat foto baru diambil. */
   z-index: 2;
 }
 
+.countdown {
+  top: 20px;
+  right: 20px;
+}
+
+.next-pose {
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  justify-content: center;
+}
+
 .count {
   position: relative;
-  width: min(36vh, 22vw);
+  width: min(20vh, 13vw);
   aspect-ratio: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: rgba(12, 22, 18, 0.35);
-  backdrop-filter: blur(6px);
+  /* Latar tipis tanpa blur: angka tetap terbaca, kamera di belakangnya tetap terlihat. */
+  background: rgba(12, 22, 18, 0.45);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
   animation: appear-count 0.25s ease-out;
 }
 
@@ -898,7 +912,7 @@ video {
 }
 
 .count span {
-  font-size: min(18vh, 11vw);
+  font-size: min(10vh, 6.5vw);
   font-weight: 300;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -1508,11 +1522,11 @@ circle {
   }
 
   .count {
-    width: 40vw;
+    width: 22vw;
   }
 
   .count span {
-    font-size: 20vw;
+    font-size: 11vw;
   }
 
   .capture-bar {

@@ -17,24 +17,41 @@ static partial class PhotoIds
 }
 
 record StoredPhoto(string Id, string File);
-record SessionManifest(string Id, DateTime CreatedAt, StoredPhoto Main, List<StoredPhoto> Photos);
+
+/// <param name="Main">Foto berbingkai yang tampil di halaman tamu (versi terbaru).</param>
+/// <param name="PreviousMains">Versi foto berbingkai sebelumnya, dari yang tertua (asli kiosk) ke terbaru.</param>
+/// <param name="EditAllowed">Admin mengizinkan tamu mengedit sendiri lewat link-nya.</param>
+/// <param name="EditsUsed">Jumlah simpan oleh tamu sejak izin terakhir diberikan.</param>
+record SessionManifest(
+    string Id,
+    DateTime CreatedAt,
+    StoredPhoto Main,
+    List<StoredPhoto> Photos,
+    List<StoredPhoto>? PreviousMains = null,
+    bool EditAllowed = false,
+    int EditsUsed = 0);
+
+enum GuestEditResult { Ok, NotFound, NotAllowed }
 
 /// <summary>
 /// Penyimpanan foto di disk:
 /// - photos/{id}.jpg: foto yang baru di-upload dan belum masuk sesi.
 /// - sessions/{yyyy-MM-dd_HH-mm-ss}_{sessionId}/: satu folder per sesi berisi bingkai.jpg,
-///   foto-01.jpg, foto-02.jpg, ... dan session.json.
+///   foto-01.jpg, foto-02.jpg, ..., session.json, dan bingkai-edit-01.jpg, ... jika tamu mengedit sendiri.
 /// URL publik tetap memakai id foto; lokasi file dicari lewat indeks di memori.
 /// </summary>
 sealed partial class PhotoStore
 {
     private const string ManifestName = "session.json";
 
+    /// <summary>Batas simpan hasil edit tamu per izin; setelah itu izin otomatis mati.</summary>
+    public const int MaxGuestEdits = 5;
+
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_([a-f0-9]{16})\z", RegexOptions.CultureInvariant)]
     private static partial Regex SessionFolderPattern();
 
     // Nama file di dalam folder sesi. Dicek saat membaca manifest supaya tidak bisa keluar folder.
-    [GeneratedRegex(@"^(bingkai|foto-\d{2})\.jpg\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(bingkai(-edit-\d{2})?|foto-\d{2})\.jpg\z", RegexOptions.CultureInvariant)]
     private static partial Regex SessionFilePattern();
 
     private readonly string _photosDir;
@@ -43,6 +60,8 @@ sealed partial class PhotoStore
     private readonly ConcurrentDictionary<string, string> _photoPaths = new();
     private readonly ConcurrentDictionary<string, string> _sessionDirs = new();
     private readonly Lock _sessionLock = new();
+    // Mengubah session.json yang sudah ada (izin edit, simpan hasil edit tamu) satu per satu.
+    private readonly SemaphoreSlim _manifestLock = new(1, 1);
 
     public PhotoStore(string storageDir, ILogger logger)
     {
@@ -120,8 +139,7 @@ sealed partial class PhotoStore
                     File.Move(from, to);
                     moved.Add((from, to));
                 }
-                var manifest = new SessionManifest(sessionId, createdAt, main, photos);
-                File.WriteAllText(Path.Combine(folder, ManifestName), JsonSerializer.Serialize(manifest, JsonSerializerOptions.Web));
+                WriteManifest(folder, new SessionManifest(sessionId, createdAt, main, photos));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -140,6 +158,75 @@ sealed partial class PhotoStore
     public SessionManifest? GetSession(string sessionId) =>
         PhotoIds.IsValid(sessionId) && _sessionDirs.TryGetValue(sessionId, out var folder) ? ReadManifest(folder, sessionId) : null;
 
+    /// <summary>Nyalakan/matikan izin edit tamu. Menyalakan lagi memberi jatah simpan baru.</summary>
+    public async Task<SessionManifest?> SetEditAllowedAsync(string sessionId, bool allowed)
+    {
+        await _manifestLock.WaitAsync();
+        try
+        {
+            if (!PhotoIds.IsValid(sessionId) || !_sessionDirs.TryGetValue(sessionId, out var folder)) return null;
+            var m = ReadManifest(folder, sessionId);
+            if (m is null) return null;
+            var updated = m with
+            {
+                EditAllowed = allowed,
+                EditsUsed = allowed && !m.EditAllowed ? 0 : m.EditsUsed,
+            };
+            WriteManifest(folder, updated);
+            return updated;
+        }
+        finally
+        {
+            _manifestLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Simpan hasil edit tamu sebagai foto berbingkai terbaru. Versi lama tetap disimpan (PreviousMains).
+    /// Hanya jika izin aktif; setelah <see cref="MaxGuestEdits"/> kali, izin otomatis mati.
+    /// </summary>
+    public async Task<(GuestEditResult Result, SessionManifest? Session)> SaveGuestEditAsync(
+        string sessionId, ReadOnlyMemory<byte> jpeg, CancellationToken ct)
+    {
+        await _manifestLock.WaitAsync(ct);
+        try
+        {
+            if (!PhotoIds.IsValid(sessionId) || !_sessionDirs.TryGetValue(sessionId, out var folder))
+                return (GuestEditResult.NotFound, null);
+            var m = ReadManifest(folder, sessionId);
+            if (m is null) return (GuestEditResult.NotFound, null);
+            if (!m.EditAllowed || m.EditsUsed >= MaxGuestEdits) return (GuestEditResult.NotAllowed, m);
+
+            // Nomor file berikutnya yang belum dipakai (bingkai-edit-01.jpg, -02, ...; maksimal 99).
+            var number = Enumerable.Range(1, 99).FirstOrDefault(n => !File.Exists(Path.Combine(folder, $"bingkai-edit-{n:00}.jpg")));
+            if (number == 0) return (GuestEditResult.NotAllowed, m);
+            var file = $"bingkai-edit-{number:00}.jpg";
+
+            string id;
+            do id = PhotoIds.New(); while (_photoPaths.ContainsKey(id));
+            var path = Path.Combine(folder, file);
+            var tempPath = path + ".tmp";
+            await File.WriteAllBytesAsync(tempPath, jpeg, ct);
+            File.Move(tempPath, path);
+
+            var editsUsed = m.EditsUsed + 1;
+            var updated = m with
+            {
+                Main = new StoredPhoto(id, file),
+                PreviousMains = [.. m.PreviousMains ?? [], m.Main],
+                EditsUsed = editsUsed,
+                EditAllowed = editsUsed < MaxGuestEdits,
+            };
+            WriteManifest(folder, updated);
+            _photoPaths[id] = path;
+            return (GuestEditResult.Ok, updated);
+        }
+        finally
+        {
+            _manifestLock.Release();
+        }
+    }
+
     public List<SessionManifest> ListSessions(int take) =>
         _sessionDirs
             .Select(s => ReadManifest(s.Value, s.Key))
@@ -149,6 +236,19 @@ sealed partial class PhotoStore
             .ToList();
 
     // ---------- Internal ----------
+
+    /// <summary>Semua foto milik sesi: berbingkai terbaru, versi berbingkai sebelumnya, dan foto asli.</summary>
+    private static IEnumerable<StoredPhoto> AllFiles(SessionManifest m) =>
+        m.Photos.Prepend(m.Main).Concat(m.PreviousMains ?? []);
+
+    /// <summary>Tulis session.json lewat file sementara supaya tidak pernah setengah tertulis.</summary>
+    private static void WriteManifest(string folder, SessionManifest manifest)
+    {
+        var path = Path.Combine(folder, ManifestName);
+        var tempPath = path + ".tmp";
+        File.WriteAllText(tempPath, JsonSerializer.Serialize(manifest, JsonSerializerOptions.Web));
+        File.Move(tempPath, path, overwrite: true);
+    }
 
     private static string FolderName(DateTime createdAtUtc, string sessionId) =>
         $"{createdAtUtc.ToLocalTime().ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture)}_{sessionId}";
@@ -162,7 +262,7 @@ sealed partial class PhotoStore
             if (!File.Exists(path)) return null;
             var m = JsonSerializer.Deserialize<SessionManifest>(File.ReadAllText(path), JsonSerializerOptions.Web);
             if (m is null || m.Id != expectedId || m.Main is null || m.Photos is null) return null;
-            if (!m.Photos.Prepend(m.Main).All(p => PhotoIds.IsValid(p.Id) && p.File is not null && SessionFilePattern().IsMatch(p.File)))
+            if (!AllFiles(m).All(p => p is not null && PhotoIds.IsValid(p.Id) && p.File is not null && SessionFilePattern().IsMatch(p.File)))
                 return null;
             return m;
         }
@@ -192,7 +292,7 @@ sealed partial class PhotoStore
                 continue;
             }
             _sessionDirs[sessionId] = folder;
-            foreach (var photo in manifest.Photos.Prepend(manifest.Main))
+            foreach (var photo in AllFiles(manifest))
                 _photoPaths[photo.Id] = Path.Combine(folder, photo.File);
         }
 
@@ -226,8 +326,7 @@ sealed partial class PhotoStore
                     var to = Path.Combine(folder, photo.File);
                     if (File.Exists(from) && !File.Exists(to)) File.Move(from, to);
                 }
-                var manifest = new SessionManifest(sessionId, old.CreatedAt, main, photos);
-                File.WriteAllText(Path.Combine(folder, ManifestName), JsonSerializer.Serialize(manifest, JsonSerializerOptions.Web));
+                WriteManifest(folder, new SessionManifest(sessionId, old.CreatedAt, main, photos));
                 File.Delete(file);
                 _logger.LogInformation("Sesi {Id} dipindahkan ke folder {Folder}.", sessionId, folder);
             }

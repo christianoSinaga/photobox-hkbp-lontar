@@ -14,6 +14,8 @@ export default defineConfig({
       '^/f/[a-f0-9]{16}$': 'http://localhost:4000',
       // Halaman kunci admin (hanya dipakai jika server dijalankan dengan AdminSecret).
       '^/(login|logout)$': 'http://localhost:4000',
+      // Data dan simpan hasil edit tamu. Editor tamu saat development: /guest.html?s={id-sesi}
+      '^/e/[a-f0-9]{16}/(session|bingkai)$': 'http://localhost:4000',
     },
   },
 })

@@ -121,6 +121,7 @@ sealed class AdminAuth
         <meta name="robots" content="noindex, nofollow">
         <meta name="theme-color" content="#0c1612">
         <title>Masuk · Photobox</title>
+        {{Brand.FaviconLink}}
         <style>
           * { box-sizing: border-box; }
           body {

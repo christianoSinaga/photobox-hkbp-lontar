@@ -1,4 +1,10 @@
-const INDEX_URL = '/templates/index.json'
+/**
+ * Path di JSON template ditulis dari root ("/templates/..."). Editor tamu dibuild dengan base "/g/",
+ * jadi path itu diarahkan ke salinan template di bawah base build yang sedang berjalan.
+ */
+const withBase = (path) => (path.startsWith('/') ? import.meta.env.BASE_URL + path.slice(1) : path)
+
+const INDEX_URL = withBase('/templates/index.json')
 
 async function fetchJson(url) {
   const res = await fetch(url, { cache: 'no-cache' })
@@ -28,9 +34,10 @@ export const loadIndex = () => fetchJson(INDEX_URL)
 
 /** Satu template beserta gambar frame-nya. */
 export async function loadTemplate(path) {
-  const t = await fetchJson(path)
+  const t = await fetchJson(withBase(path))
   validate(t, path)
-  return { ...t, frameImage: await loadImage(t.frame) }
+  const frame = withBase(t.frame)
+  return { ...t, frame, frameImage: await loadImage(frame) }
 }
 
 /**

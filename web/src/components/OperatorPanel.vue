@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ApiError, getConfig, putConfig, listSessions, publicSessionUrl, isSignedIn, logout } from '../lib/api.js'
+import { ApiError, getConfig, putConfig, listSessions, setSessionEdit, publicSessionUrl, isSignedIn, logout } from '../lib/api.js'
 import { makeQr } from '../lib/qr.js'
 
 defineProps({
@@ -70,8 +70,30 @@ async function saveConfig(value) {
   }
 }
 
+// Harus sama dengan PhotoStore.MaxGuestEdits di server; nilai dari server dipakai setelah izin diubah.
+const maxGuestEdits = ref(5)
+const editSaving = ref(false)
+const editError = ref('')
+
+async function toggleEdit(allowed) {
+  const session = selected.value
+  editSaving.value = true
+  editError.value = ''
+  try {
+    const res = await setSessionEdit(session.id, allowed)
+    session.editAllowed = res.editAllowed
+    session.editsUsed = res.editsUsed
+    maxGuestEdits.value = res.maxEdits
+  } catch (e) {
+    editError.value = describe(e)
+  } finally {
+    editSaving.value = false
+  }
+}
+
 async function openPhoto(p) {
   selected.value = p
+  editError.value = ''
   selectedQr.value = ''
   const url = publicSessionUrl(baseUrl.value, p.id)
   if (url) selectedQr.value = await makeQr(url)
@@ -156,6 +178,7 @@ onMounted(refresh)
             <button v-for="p in photos" :key="p.id" class="thumb" @click="openPhoto(p)">
               <img :src="`/f/${p.main}`" loading="lazy" alt="" />
               <span>{{ formatTime(p.createdAt) }}</span>
+              <span v-if="p.editAllowed" class="edit-badge">Edit aktif</span>
             </button>
             <p v-if="!photos.length && !photosLoading && !serverError" class="hint">Belum ada sesi foto.</p>
           </div>
@@ -172,6 +195,30 @@ onMounted(refresh)
               <p class="mono">{{ publicSessionUrl(baseUrl, selected.id) }}</p>
             </template>
             <p v-else class="hint warn">Atur URL publik dulu untuk menampilkan QR.</p>
+
+            <!-- Izin tamu mengedit fotonya sendiri lewat link sesi -->
+            <div class="edit-permission">
+              <label class="switch">
+                <input
+                  type="checkbox"
+                  :checked="selected.editAllowed"
+                  :disabled="editSaving"
+                  @change="toggleEdit($event.target.checked)"
+                />
+                <span>Izinkan tamu mengedit sendiri</span>
+              </label>
+              <p class="hint">
+                <template v-if="selected.editAllowed">
+                  Aktif. Sisa simpan: {{ maxGuestEdits - selected.editsUsed }} dari {{ maxGuestEdits }}.
+                </template>
+                <template v-else-if="selected.editsUsed >= maxGuestEdits">
+                  Jatah edit habis. Nyalakan lagi untuk memberi {{ maxGuestEdits }} kali simpan baru.
+                </template>
+                <template v-else>Tidak aktif. Tamu hanya bisa melihat dan mengunduh.</template>
+              </p>
+              <p v-if="editError" class="hint warn">{{ editError }}</p>
+            </div>
+
             <button class="btn" @click="selected = null">Kembali</button>
           </div>
         </div>
@@ -384,6 +431,45 @@ input:focus {
   max-height: 80vh;
   max-width: 45vw;
   border-radius: 10px;
+}
+
+.edit-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.edit-permission {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+}
+
+.edit-permission .hint {
+  margin: 8px 0 0;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.switch input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  accent-color: var(--gold);
 }
 
 .detail-side {

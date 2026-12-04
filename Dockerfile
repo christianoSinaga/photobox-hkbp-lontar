@@ -7,7 +7,9 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npx vite build --outDir /out/wwwroot --emptyOutDir
+# Aplikasi admin/kiosk, lalu editor tamu (build terpisah di /g/, satu-satunya kode web di port publik).
+RUN npx vite build --outDir /out/wwwroot --emptyOutDir \
+ && npx vite build --config vite.guest.config.js --outDir /out/wwwroot/g --emptyOutDir
 
 # ---------- 2. Build server (.NET) ----------
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS server
