@@ -55,10 +55,10 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 Di pengelola domain, buat **dua DNS record A** yang mengarah ke IP VPS:
 
-| Nama | Tipe | Nilai | Dipakai untuk |
-|---|---|---|---|
-| `nhkbp-lontar.online` (atau `@`) | A | IP VPS | halaman download tamu |
-| `admin.nhkbp-lontar.online` (atau `admin`) | A | IP VPS | aplikasi photobox di tablet/laptop |
+| Nama                                       | Tipe | Nilai  | Dipakai untuk                      |
+| ------------------------------------------ | ---- | ------ | ---------------------------------- |
+| `nhkbp-lontar.online` (atau `@`)           | A    | IP VPS | halaman download tamu              |
+| `admin.nhkbp-lontar.online` (atau `admin`) | A    | IP VPS | aplikasi photobox di tablet/laptop |
 
 Tunggu beberapa menit sampai DNS aktif (cek dengan `ping admin.nhkbp-lontar.online` dari laptop).
 
@@ -103,6 +103,7 @@ docker compose logs -f app   # harus ada baris "Port admin 4000 dikunci". Ctrl+C
 ```
 
 Cek dari laptop atau HP:
+
 - `https://admin.nhkbp-lontar.online` → muncul halaman **"Masukkan kunci"**.
 - `https://nhkbp-lontar.online/s/0000000000000000` → halaman kosong "not found" (normal; artinya terhubung).
 
@@ -145,15 +146,22 @@ Perangkat yang sudah masuk tidak perlu memasukkan kunci lagi (kecuali `ADMIN_SEC
 Di VPS:
 
 ```bash
-cd photobox-hkbp-lontar
+cd ~/photobox-hkbp-lontar
 docker compose cp app:/data ./backup-$(date +%F)
+pwd && ls -d backup-*      # catat lokasi dan nama folder backup yang persis
 ```
 
-Lalu dari laptop, unduh foldernya:
+Nama folder memakai **tanggal hari backup dibuat** (mis. `backup-2026-12-20`), bukan tanggal acara.
+
+Lalu dari laptop, unduh foldernya. Pakai nama folder persis dari `ls` di atas, dan tulis path **tanpa `~/`**
+(path tanpa `/` di depan otomatis dihitung dari home user di VPS; `~/` kadang tidak dikenali oleh `scp` Windows):
 
 ```bash
-scp -r USER@IP-VPS:~/photobox-hkbp-lontar/backup-2026-12-19 .
+scp -r USER@IP-VPS:photobox-hkbp-lontar/backup-2026-12-20 .
 ```
+
+Jika `pwd` menunjukkan lokasi lain (mis. `/root/photobox-hkbp-lontar`), pakai path lengkap itu, dan pastikan
+`USER` sama dengan user yang menjalankan perintah backup.
 
 Isi backup: `sessions/` (satu folder per tamu: `bingkai.jpg`, `foto-01.jpg`, ...), `photos/`
 (foto yang belum masuk sesi), dan `data/config.json`.
@@ -182,15 +190,67 @@ ssh -N -L 4000:localhost:4000 USER@IP-VPS
 Biarkan jendela itu terbuka, lalu buka `http://localhost:4000` (atau double-click `start.cmd`).
 Kunci admin tetap diminta. Pastikan server photobox lokal di laptop tidak sedang menyala.
 
+## 10. Memantau penyimpanan
+
+Satu perintah untuk melihat semuanya (jalankan di VPS, dari folder proyek):
+
+```bash
+bash deploy/cek-penyimpanan.sh
+```
+
+Contoh hasil:
+
+```
+== Disk VPS ==
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        20G  7.1G   12G  38% /
+
+== Docker (image, cache build, volume) ==
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          4         2         1.6GB     1.1GB (68%)
+Build Cache     35        0         820MB     820MB
+Local Volumes   3         3         412MB     0B (0%)
+
+== Foto photobox (volume photobox-data) ==
+398M    sessions
+1.2M    photos
+Jumlah sesi (tamu): 87
+Rata-rata per sesi: 4.5 MB
+```
+
+Cara membaca:
+- **Avail / Use%** di bagian *Disk VPS*: sisa ruang. Skrip memberi peringatan mulai 80%.
+- **RECLAIMABLE** di bagian *Docker*: ruang yang bisa dikosongkan tanpa menghapus foto.
+- **sessions**: total foto tamu. **Rata-rata per sesi** × jumlah tamu yang diharapkan = kebutuhan ruang.
+
+**Mengosongkan ruang** (foto di volume `photobox-data` TIDAK ikut terhapus):
+
+```bash
+docker image prune -f      # image lama sisa build sebelumnya
+docker builder prune -f    # cache build
+```
+
+Jangan pernah menjalankan `docker volume prune` atau `docker compose down -v`, karena itu **menghapus semua foto**.
+
+Perintah satuan jika ingin mengecek manual:
+
+| Yang dicek | Perintah |
+|---|---|
+| Sisa disk VPS | `df -h /` |
+| Pemakaian Docker | `docker system df` |
+| Ukuran foto | `docker compose exec app du -sh /data/sessions` |
+| RAM dan CPU container (live) | `docker stats` (Ctrl+C untuk keluar) |
+| RAM VPS | `free -h` |
+
 ## Perintah yang sering dipakai
 
-| Keperluan | Perintah (di folder proyek di VPS) |
-|---|---|
-| Lihat status | `docker compose ps` |
-| Lihat log server | `docker compose logs -f app` |
-| Lihat log Caddy (HTTPS) | `docker compose logs -f caddy` |
-| Restart | `docker compose restart` |
-| Matikan | `docker compose down` (data tetap aman di volume) |
+| Keperluan               | Perintah (di folder proyek di VPS)                |
+| ----------------------- | ------------------------------------------------- |
+| Lihat status            | `docker compose ps`                               |
+| Lihat log server        | `docker compose logs -f app`                      |
+| Lihat log Caddy (HTTPS) | `docker compose logs -f caddy`                    |
+| Restart                 | `docker compose restart`                          |
+| Matikan                 | `docker compose down` (data tetap aman di volume) |
 
 ## Batasan
 
