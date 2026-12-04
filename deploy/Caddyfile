@@ -1,10 +1,21 @@
-# Halaman publik photobox (port 3000 di container app).
-# PHOTOBOX_SITE diatur di docker-compose (lihat DEPLOY.md):
-#   - domain (mis. foto.contoh.com) -> HTTPS otomatis dari Let's Encrypt
-#   - ":80" (default)              -> HTTP biasa lewat alamat IP VPS
-# Server photobox sendiri yang membatasi path (hanya /p /f /d /s); path lain 404.
+# Dua situs, keduanya HTTPS otomatis (Let's Encrypt). Domain diatur lewat file .env (lihat DEPLOY.md).
+# Kedua domain harus sudah diarahkan (DNS record A) ke IP VPS.
 
+# Halaman download tamu -> port publik 3000.
+# Server photobox sendiri yang membatasi path (hanya /p /f /d /s); path lain 404.
 {$PHOTOBOX_SITE} {
 	encode gzip
 	reverse_proxy app:3000
+}
+
+# Aplikasi photobox untuk tablet/laptop operator -> port admin 4000.
+# Server photobox meminta ADMIN_SECRET sebelum apa pun bisa dibuka.
+{$PHOTOBOX_ADMIN_SITE} {
+	encode gzip
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
+	}
+	reverse_proxy app:4000
 }

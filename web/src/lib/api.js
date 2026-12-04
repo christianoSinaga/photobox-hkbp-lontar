@@ -10,6 +10,25 @@ export class ApiError extends Error {
   get serverDown() {
     return this.kind === 'network' || this.status >= 500
   }
+
+  /** Perangkat belum/tidak lagi login ke admin (AdminSecret diganti atau cookie kedaluwarsa). */
+  get unauthorized() {
+    return this.status === 401
+  }
+}
+
+/** Apakah perangkat ini masuk lewat kunci admin (cookie penanda dari server). */
+export const isSignedIn = () => document.cookie.split('; ').includes('photobox_signed_in=1')
+
+export const goToLogin = () => location.assign('/login')
+
+/** Keluar dari perangkat ini; server menghapus cookie login lalu mengarahkan ke halaman kunci. */
+export async function logout() {
+  try {
+    await fetch('/logout', { method: 'POST' })
+  } finally {
+    goToLogin()
+  }
 }
 
 async function request(path, options) {
@@ -56,6 +75,8 @@ export const publicPageUrl = (baseUrl, id) => (baseUrl ? `${baseUrl}/p/${id}` : 
 export const publicSessionUrl = (baseUrl, id) => (baseUrl ? `${baseUrl}/s/${id}` : null)
 
 export function uploadErrorMessage(e) {
+  if (e instanceof ApiError && e.unauthorized)
+    return 'Perangkat ini perlu login ulang. Minta operator memasukkan kunci admin, lalu coba lagi.'
   if (e instanceof ApiError && e.status === 408)
     return 'Koneksi ke server terlalu lambat. Periksa internet, lalu coba lagi.'
   if (e instanceof ApiError && e.serverDown)

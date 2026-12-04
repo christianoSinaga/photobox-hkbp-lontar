@@ -10,7 +10,7 @@ const int MaxPhotosPerSession = 30;
 
 var builder = WebApplication.CreateBuilder(args);
 // ListenAnyIP=true hanya untuk Docker: di dalam container server harus menerima koneksi dari luar container.
-// Yang membatasi akses tetap port mapping di docker-compose.yml (port 4000 hanya 127.0.0.1 di VPS).
+// Port admin yang dibuka ke internet wajib dikunci dengan AdminSecret (lihat AdminAuth.cs dan DEPLOY.md).
 var listenAnyIp = builder.Configuration.GetValue<bool>("ListenAnyIP");
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
@@ -35,6 +35,13 @@ var storageDir = builder.Configuration["StorageDir"] is { Length: > 0 } dir
 var store = new PhotoStore(storageDir, app.Logger);
 var config = new ConfigStore(Path.Combine(storageDir, "data", "config.json"));
 app.Logger.LogInformation("Foto disimpan di {SessionsDir} (satu folder per sesi)", store.SessionsDir);
+
+// Kunci admin (env AdminSecret). Wajib jika port 4000 dibuka ke internet, mis. untuk tablet.
+var adminAuth = new AdminAuth(builder.Configuration["AdminSecret"]);
+if (adminAuth.Enabled)
+    app.Logger.LogInformation("Port admin {Port} dikunci: perangkat harus memasukkan AdminSecret.", AdminPort);
+else if (listenAnyIp)
+    app.Logger.LogWarning("AdminSecret kosong: port admin {Port} TANPA kunci. Hanya aman jika di-publish ke 127.0.0.1.", AdminPort);
 
 // \z, bukan $, supaya path yang diakhiri newline tidak lolos.
 var publicPathRegex = new Regex(@"^/[pfds]/[a-f0-9]{16}\z", RegexOptions.CultureInvariant);
@@ -65,8 +72,53 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+// Port admin: jika AdminSecret diisi, semua request (aplikasi Vue, /api, foto) butuh login dulu.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Connection.LocalPort != AdminPort || adminAuth.IsAuthenticated(ctx)
+        || ctx.Request.Path.Equals("/login", StringComparison.OrdinalIgnoreCase))
+    {
+        await next();
+        return;
+    }
+    if (ctx.Request.Path.StartsWithSegments("/api"))
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+    else if (HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method))
+        ctx.Response.Redirect("/login");
+    else
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+});
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
+// ---------- Login admin (port 4000; port 3000 sudah diblokir middleware) ----------
+
+app.MapGet("/login", (HttpContext ctx) =>
+    !adminAuth.Enabled || adminAuth.IsAuthenticated(ctx)
+        ? Results.Redirect("/")
+        : Results.Content(AdminAuth.LoginPage(null), "text/html; charset=utf-8"));
+
+app.MapPost("/login", async (HttpContext ctx) =>
+{
+    if (!adminAuth.Enabled) return Results.Redirect("/");
+    var form = ctx.Request.HasFormContentType ? await ctx.Request.ReadFormAsync(ctx.RequestAborted) : null;
+    return await adminAuth.TryLoginAsync(ctx, form?["secret"]) switch
+    {
+        AdminAuth.LoginResult.Ok => Results.Redirect("/"),
+        AdminAuth.LoginResult.Locked => Results.Content(
+            AdminAuth.LoginPage("Terlalu banyak percobaan salah. Coba lagi dalam beberapa menit."),
+            "text/html; charset=utf-8", statusCode: StatusCodes.Status429TooManyRequests),
+        _ => Results.Content(AdminAuth.LoginPage("Kunci salah."), "text/html; charset=utf-8",
+            statusCode: StatusCodes.Status401Unauthorized),
+    };
+});
+
+app.MapPost("/logout", (HttpContext ctx) =>
+{
+    AdminAuth.Logout(ctx);
+    return Results.Redirect(adminAuth.Enabled ? "/login" : "/");
+});
 
 // ---------- Admin (port 4000) ----------
 

@@ -1,22 +1,24 @@
 # Deploy Photobox ke VPS (Docker)
 
-Panduan menjalankan photobox di VPS sendiri, bukan di laptop. Kamera dan layar kiosk tetap di laptop;
-VPS hanya menjadi server (menyimpan foto dan menyajikan halaman download tamu).
+Panduan menjalankan photobox di VPS sendiri. Kamera dan layar kiosk ada di **tablet atau laptop**;
+VPS menjadi server (menyimpan foto, menyajikan aplikasi photobox dan halaman download tamu).
 
 ```
- Laptop (kiosk + kamera)                         VPS
- ┌──────────────────────┐   SSH tunnel    ┌──────────────────────────────┐
- │ Chrome localhost:4000 │ ──────────────▶ │ 127.0.0.1:4000  app (ADMIN)  │
- └──────────────────────┘                 │                               │
-                                           │ :80 / :443  Caddy ──▶ app:3000 │ ◀── HP tamu (scan QR)
-                                           └──────────────────────────────┘
+ Tablet / laptop (kiosk + kamera)                     VPS
+ ┌───────────────────────────────┐  HTTPS   ┌─────────────────────────────────────┐
+ │ https://admin.nhkbp-lontar... │ ───────▶ │ Caddy :443 ──▶ app:4000 (ADMIN)     │
+ │ (masukkan kunci sekali)       │          │                 butuh ADMIN_SECRET  │
+ └───────────────────────────────┘          │                                     │
+ HP tamu (scan QR) ───────── HTTPS ───────▶ │ Caddy :443 ──▶ app:3000 (PUBLIK)    │
+                                            │                 hanya /p /f /d /s   │
+                                            └─────────────────────────────────────┘
 ```
 
-- **Port 4000 (admin, tanpa login)** hanya terbuka untuk VPS itu sendiri. Laptop mengaksesnya lewat
-  **SSH tunnel**, jadi tidak ada orang lain di internet yang bisa membukanya.
-- **Port 3000 (publik)** dibuka ke internet oleh **Caddy** di port 80/443, dengan HTTPS otomatis jika memakai domain.
-  Server photobox sendiri tetap menolak semua path selain `/p`, `/f`, `/d`, `/s`.
-- Tidak perlu VS Code Ports / Dev Tunnels lagi, dan tamu tidak melihat halaman peringatan "developer tunnel".
+- **Aplikasi photobox (admin)** dibuka di subdomain sendiri, mis. `https://admin.nhkbp-lontar.online`.
+  Setiap perangkat harus memasukkan **kunci admin** (`ADMIN_SECRET`) sekali, lalu tetap masuk selama 30 hari.
+- **Halaman download tamu** dibuka di domain utama, mis. `https://nhkbp-lontar.online/s/...`. Tanpa kunci.
+- **HTTPS wajib** untuk admin: tanpa HTTPS, browser tablet memblokir kamera dan kunci terkirim tanpa enkripsi.
+  Karena itu dibutuhkan domain; Caddy memasang sertifikat HTTPS gratis secara otomatis.
 
 ---
 
@@ -38,7 +40,8 @@ sudo ufw enable
 ```
 
 > ⚠️ Port yang dibuka oleh Docker **melewati ufw**. Karena itu `docker-compose.yml` sengaja menulis
-> `"127.0.0.1:4000:4000"`. **Jangan pernah** mengubahnya menjadi `"4000:4000"`.
+> `"127.0.0.1:4000:4000"`. **Jangan pernah** mengubahnya menjadi `"4000:4000"`: port admin akan terbuka
+> lewat HTTP biasa, kunci bisa disadap, dan kamera tablet tetap tidak jalan.
 
 **RAM:** proses build (Node + .NET SDK) butuh sekitar 1,5–2 GB. Kalau VPS hanya punya 1 GB, tambahkan swap dulu:
 
@@ -48,61 +51,81 @@ sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-## 2. (Opsional) Domain
+## 2. Domain (DNS)
 
-Kalau punya domain, buat **DNS record A** yang mengarah ke IP VPS, misalnya `foto.contoh.com → 203.0.113.10`.
-Dengan domain, halaman download memakai HTTPS otomatis. Tanpa domain, tamu membuka `http://IP-VPS/...`.
+Di pengelola domain, buat **dua DNS record A** yang mengarah ke IP VPS:
 
-## 3. Ambil kode dan jalankan
+| Nama | Tipe | Nilai | Dipakai untuk |
+|---|---|---|---|
+| `nhkbp-lontar.online` (atau `@`) | A | IP VPS | halaman download tamu |
+| `admin.nhkbp-lontar.online` (atau `admin`) | A | IP VPS | aplikasi photobox di tablet/laptop |
+
+Tunggu beberapa menit sampai DNS aktif (cek dengan `ping admin.nhkbp-lontar.online` dari laptop).
+
+## 3. Ambil kode dan atur `.env`
 
 ```bash
 git clone https://github.com/christianoSinaga/photobox-hkbp-lontar.git
 cd photobox-hkbp-lontar
 ```
 
-Jika memakai domain, buat file `.env` berisi domain tersebut (lewati langkah ini jika tanpa domain):
+Buat kunci admin acak (simpan hasilnya di tempat aman, mis. password manager):
 
 ```bash
-echo "PHOTOBOX_SITE=foto.contoh.com" > .env
+openssl rand -base64 24
 ```
 
-Build dan jalankan:
+Buat file `.env` di folder proyek (ganti nilai contoh dengan milikmu):
+
+```bash
+nano .env
+```
+
+Isi:
+
+```
+PHOTOBOX_SITE=nhkbp-lontar.online
+PHOTOBOX_ADMIN_SITE=admin.nhkbp-lontar.online
+ADMIN_SECRET=tempel-hasil-openssl-di-sini
+```
+
+Simpan (Ctrl+O, Enter, Ctrl+X), lalu batasi aksesnya: `chmod 600 .env`.
+File `.env` tidak ikut ke GitHub (sudah ada di `.gitignore`). **Jangan bagikan isinya.**
+
+> Kunci minimal 16 karakter. Jika lebih pendek, server menolak menyala dan menulis alasannya di log.
+
+## 4. Jalankan
 
 ```bash
 docker compose up -d --build
 docker compose ps            # app dan caddy harus berstatus "running"
-docker compose logs -f app   # Ctrl+C untuk keluar dari log
+docker compose logs -f app   # harus ada baris "Port admin 4000 dikunci". Ctrl+C untuk keluar.
 ```
 
-**Cek halaman publik** dari laptop atau HP: buka `http://IP-VPS/s/0000000000000000` (atau `https://domainmu/...`).
-Halaman "not found" kosong berarti Caddy dan server sudah tersambung. Membuka `http://IP-VPS/` juga harus 404,
-karena aplikasi admin tidak boleh terlihat dari internet.
+Cek dari laptop atau HP:
+- `https://admin.nhkbp-lontar.online` → muncul halaman **"Masukkan kunci"**.
+- `https://nhkbp-lontar.online/s/0000000000000000` → halaman kosong "not found" (normal; artinya terhubung).
 
-## 4. Membuka photobox dari laptop (SSH tunnel)
+Sertifikat HTTPS dibuat otomatis saat pertama kali dibuka (beberapa detik). Jika gagal, lihat
+`docker compose logs caddy`; biasanya karena DNS belum mengarah ke VPS atau port 80/443 tertutup.
 
-Di laptop (PowerShell, Command Prompt, atau Git Bash), jalankan dan **biarkan jendelanya terbuka** selama acara:
+## 5. Masuk dari tablet (atau laptop)
 
-```bash
-ssh -N -L 4000:localhost:4000 USER@IP-VPS
-```
+1. Buka `https://admin.nhkbp-lontar.online` di Chrome (Android) atau Safari (iPad).
+2. Masukkan **kunci admin**, tekan **Masuk**. Perangkat tetap masuk selama 30 hari.
+3. Izinkan akses kamera.
+4. Supaya layar penuh, pakai menu browser **Tambahkan ke Layar Utama**, lalu buka dari ikon tersebut.
+   Di iPad, aplikasi dari Layar Utama mungkin meminta kunci sekali lagi.
+5. Buka **Pengaturan Operator** (tahan judul 3 detik, atau Ctrl+Shift+S di laptop) dan isi **URL publik**
+   dengan `https://nhkbp-lontar.online`.
 
-Lalu:
-- **Tes biasa:** buka `http://localhost:4000` di Chrome.
-- **Mode kiosk:** double-click **`start.cmd`**. Skrip mendeteksi server sudah menyala (lewat tunnel)
-  dan langsung membuka Chrome kiosk.
+**Mengunci perangkat lagi:** di Pengaturan Operator tekan **Keluar**.
 
-> Pastikan server photobox **lokal** di laptop (`dotnet run` atau jendela server lama) **tidak** sedang menyala,
-> karena port 4000 laptop dipakai oleh tunnel.
+**Mengganti kunci** (mis. kunci bocor): ubah `ADMIN_SECRET` di `.env`, lalu `docker compose up -d`.
+Semua perangkat otomatis harus memasukkan kunci baru.
 
-Kamera tetap bisa dipakai karena browser membuka alamat `localhost`.
-
-## 5. Atur URL publik
-
-Di photobox, buka **Pengaturan Operator** (Ctrl+Shift+S), lalu isi **URL publik** dengan:
-- `https://foto.contoh.com` jika memakai domain, atau
-- `http://IP-VPS` jika tanpa domain.
-
-Simpan. QR tamu sekarang mengarah langsung ke VPS.
+**Perlindungan:** setelah 10 kunci salah dalam 10 menit, login dikunci sementara untuk semua perangkat.
+Tunggu beberapa menit, lalu coba lagi.
 
 ## 6. Memperbarui aplikasi
 
@@ -115,6 +138,7 @@ docker compose up -d --build
 ```
 
 Foto dan sesi tersimpan di volume Docker (`photobox-data`), jadi **tidak hilang** saat aplikasi diperbarui.
+Perangkat yang sudah masuk tidak perlu memasukkan kunci lagi (kecuali `ADMIN_SECRET` diganti).
 
 ## 7. Backup foto
 
@@ -136,8 +160,6 @@ Isi backup: `sessions/` (satu folder per tamu: `bingkai.jpg`, `foto-01.jpg`, ...
 
 ## 8. (Opsional) Memindahkan data dari laptop ke VPS
 
-Kalau sudah ada sesi foto di laptop yang ingin ikut dipindahkan:
-
 ```bash
 # Dari laptop: kirim folder sessions ke VPS
 scp -r server/sessions USER@IP-VPS:~/photobox-hkbp-lontar/import-sessions
@@ -148,6 +170,17 @@ docker compose cp ./import-sessions/. app:/data/sessions/
 docker compose exec -u root app chown -R app:app /data
 docker compose restart app
 ```
+
+## 9. Cadangan: akses admin lewat SSH tunnel
+
+Jika domain admin bermasalah, laptop tetap bisa membuka photobox lewat SSH:
+
+```bash
+ssh -N -L 4000:localhost:4000 USER@IP-VPS
+```
+
+Biarkan jendela itu terbuka, lalu buka `http://localhost:4000` (atau double-click `start.cmd`).
+Kunci admin tetap diminta. Pastikan server photobox lokal di laptop tidak sedang menyala.
 
 ## Perintah yang sering dipakai
 
@@ -161,6 +194,7 @@ docker compose restart app
 
 ## Batasan
 
-- **Tablet:** tablet tidak bisa membuat SSH tunnel semudah laptop. Untuk sekarang, kiosk dijalankan dari laptop.
-- **Internet:** semua foto dikirim dari laptop ke VPS (sekitar 3–6 MB per tamu), jadi koneksi di lokasi acara harus stabil.
-  Kalau upload gagal, tombol **Coba Lagi** melanjutkan dari foto yang belum terkirim.
+- **Kamera tablet:** hanya kamera yang terbaca oleh browser tablet. Kamera DSLR harus mendukung mode webcam USB (UVC)
+  dan tabletnya harus bisa membacanya. Wajib dites sebelum hari-H.
+- **Internet:** semua foto dikirim dari tablet/laptop ke VPS (sekitar 3–6 MB per tamu), jadi koneksi di lokasi acara
+  harus stabil. Kalau upload gagal, tombol **Coba Lagi** melanjutkan dari foto yang belum terkirim.

@@ -17,17 +17,26 @@ Anggaran nol: tidak ada cloud storage, database, atau layanan berbayar.
 
 ## Model dua port (WAJIB, ini batas keamanan)
 Kestrel mendengarkan di `http://localhost:4000` dan `http://localhost:3000`.
-- Port 4000 = ADMIN. Menyajikan aplikasi Vue dan semua `/api/*`. Diakses dari laptop, atau dari tablet kiosk
-  lewat VS Code Ports dengan visibility **Private** (hanya akun GitHub pemilik tunnel yang bisa masuk).
-  Port 4000 TIDAK PERNAH boleh Public, karena tidak ada autentikasi di aplikasi.
+- Port 4000 = ADMIN. Menyajikan aplikasi Vue dan semua `/api/*`. Di laptop tanpa kunci (hanya localhost).
+  Port 4000 boleh dibuka ke internet HANYA jika `AdminSecret` diisi (lihat "Kunci admin") dan HANYA lewat HTTPS.
 - Port 3000 = PUBLIK, di-forward ke internet lewat VS Code Ports (Dev Tunnels).
   Hanya boleh mengakses route `/p/{id}`, `/f/{id}`, `/d/{id}`, dan `/s/{id}`.
-- Di VPS (Docker, lihat `DEPLOY.md`): server memakai `ListenAnyIP=true` di dalam container, port 4000 hanya
-  di-publish ke `127.0.0.1` host dan diakses lewat SSH tunnel, port 3000 tidak di-publish dan hanya dijangkau
-  Caddy (reverse proxy, port 80/443). Jangan pernah mem-publish port 4000 tanpa `127.0.0.1:`.
+- Di VPS (Docker, lihat `DEPLOY.md`): server memakai `ListenAnyIP=true` di dalam container. Caddy (port 80/443,
+  HTTPS otomatis) meneruskan `PHOTOBOX_SITE` ke port 3000 dan `PHOTOBOX_ADMIN_SITE` ke port 4000.
+  Port 4000 mentah hanya di-publish ke `127.0.0.1` host (cadangan via SSH tunnel); jangan pernah `"4000:4000"`.
 - Penjagaan dilakukan di middleware berdasarkan `HttpContext.Connection.LocalPort`.
   Request lewat port 3000 ke path lain wajib mendapat 404, termasuk file statis Vue.
 - Jangan pernah mengandalkan header Host untuk penjagaan ini.
+
+## Kunci admin
+- Config `AdminSecret` (env; di Docker diisi dari `ADMIN_SECRET` di file env VPS). Kosong = tanpa kunci (laptop).
+  Diisi = minimal 16 karakter (server menolak menyala jika lebih pendek). Logika di `server/AdminAuth.cs`.
+- Saat aktif, SEMUA request ke port 4000 butuh login, kecuali `/login`: `/api/*` dapat 401, GET lain di-redirect
+  ke `/login`. Port 3000 tidak terpengaruh (dan `/login` di port 3000 tetap 404).
+- `POST /login` (form `secret`) memberi cookie `photobox_admin` (HttpOnly, SameSite=Strict, 30 hari) berisi token
+  HMAC yang ditandatangani kunci turunan AdminSecret, bukan kuncinya sendiri. Mengganti AdminSecret membatalkan
+  semua token. `POST /logout` menghapus cookie. Cookie `photobox_signed_in=1` hanya penanda untuk UI.
+- Kunci dibandingkan dengan waktu konstan; tiap kunci salah ditunda 1 detik; 10 salah dalam 10 menit = terkunci sementara.
 
 ## Kontrak API (jangan diubah tanpa persetujuan)
 Admin (port 4000):
@@ -98,7 +107,7 @@ otomatis disimpan) → upload foto berbingkai + 8 foto asli → `POST /api/sessi
 - Tema Natal: merah, putih, hijau tua, emas. Tetap bersih dan tidak ramai.
 
 ## Jangan lakukan
-- Jangan tambahkan upload cloud, database, atau autentikasi.
+- Jangan tambahkan upload cloud atau database. Autentikasi hanya kunci admin di atas (tanpa akun/user).
 - Docker hanya untuk deploy ke VPS (`Dockerfile`, `docker-compose.yml`, `deploy/Caddyfile`). Cara laptop
   (`build.cmd` / `start.cmd`) tetap harus jalan tanpa Docker.
 - Jangan tambahkan dependency baru tanpa menjelaskan alasannya terlebih dahulu.

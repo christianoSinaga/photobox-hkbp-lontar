@@ -15,6 +15,7 @@ import {
   uploadPhoto,
   createSession,
   uploadErrorMessage,
+  goToLogin,
 } from "./lib/api.js";
 import { makeQr } from "./lib/qr.js";
 import { fatalError } from "./lib/fatal.js";
@@ -158,7 +159,13 @@ async function checkServer() {
   try {
     await getConfig();
     serverDown.value = false;
-  } catch {
+  } catch (e) {
+    // Login perangkat kedaluwarsa (mis. AdminSecret diganti): kembali ke halaman kunci.
+    // Hanya dicek di beranda/awal, jadi tidak pernah memutus sesi foto tamu yang sedang berjalan.
+    if (e?.unauthorized && phase.value === "home") {
+      goToLogin();
+      return;
+    }
     serverDown.value = true;
   }
 }

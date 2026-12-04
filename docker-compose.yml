@@ -2,10 +2,17 @@
 #
 #   docker compose up -d --build
 #
-# Model dua port tetap berlaku:
-# - Port 4000 (ADMIN, tanpa login) HANYA terbuka untuk VPS itu sendiri (127.0.0.1).
-#   Akses dari laptop lewat SSH tunnel. JANGAN hapus "127.0.0.1:" di bawah.
-# - Port 3000 (PUBLIK) tidak dibuka langsung; Caddy meneruskannya ke internet di port 80/443.
+# Wajib diisi di file .env di VPS (lihat DEPLOY.md):
+#   PHOTOBOX_SITE        domain halaman download tamu, mis. nhkbp-lontar.online
+#   PHOTOBOX_ADMIN_SITE  subdomain aplikasi photobox untuk tablet/laptop, mis. admin.nhkbp-lontar.online
+#   ADMIN_SECRET         kunci admin, minimal 16 karakter acak
+#
+# Model dua port:
+# - Port 4000 (ADMIN) dibuka ke internet HANYA lewat Caddy dengan HTTPS di PHOTOBOX_ADMIN_SITE,
+#   dan setiap perangkat wajib memasukkan ADMIN_SECRET. HTTPS wajib: tanpa itu kamera tablet diblokir
+#   browser dan kunci terkirim tanpa enkripsi. Port 4000 mentah hanya untuk 127.0.0.1 (cadangan via SSH tunnel).
+#   JANGAN ubah menjadi "4000:4000".
+# - Port 3000 (PUBLIK) tidak dibuka langsung; Caddy meneruskannya di PHOTOBOX_SITE.
 
 services:
   app:
@@ -14,10 +21,11 @@ services:
     environment:
       # Nama folder sesi memakai jam lokal (WIB), bukan UTC.
       TZ: Asia/Jakarta
+      AdminSecret: ${ADMIN_SECRET:?Isi ADMIN_SECRET (minimal 16 karakter) di file .env}
     volumes:
       - photobox-data:/data
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
 
   caddy:
     image: caddy:2
@@ -28,8 +36,8 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      # Domain untuk halaman download tamu (HTTPS otomatis), atau ":80" untuk HTTP lewat IP VPS.
-      PHOTOBOX_SITE: ${PHOTOBOX_SITE:-:80}
+      PHOTOBOX_SITE: ${PHOTOBOX_SITE:?Isi PHOTOBOX_SITE (domain halaman download) di file .env}
+      PHOTOBOX_ADMIN_SITE: ${PHOTOBOX_ADMIN_SITE:?Isi PHOTOBOX_ADMIN_SITE (subdomain admin) di file .env}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

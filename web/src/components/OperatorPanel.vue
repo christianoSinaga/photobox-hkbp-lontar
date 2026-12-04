@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ApiError, getConfig, putConfig, listSessions, publicSessionUrl } from '../lib/api.js'
+import { ApiError, getConfig, putConfig, listSessions, publicSessionUrl, isSignedIn, logout } from '../lib/api.js'
 import { makeQr } from '../lib/qr.js'
 
 defineProps({
@@ -19,6 +19,7 @@ const photos = ref([])
 const photosLoading = ref(false)
 const selected = ref(null)
 const selectedQr = ref('')
+const signedIn = isSignedIn()
 
 function describe(e) {
   return e instanceof ApiError && e.serverDown
@@ -88,6 +89,14 @@ onMounted(refresh)
       <header>
         <h2>Pengaturan Operator</h2>
         <span class="shortcut">Buka: Ctrl+Shift+S atau tahan judul 3 detik · Tutup: Esc</span>
+        <button
+          v-if="signedIn"
+          class="btn ghost"
+          title="Kunci perangkat ini; perlu memasukkan kunci admin lagi untuk membuka photobox"
+          @click="logout"
+        >
+          Keluar
+        </button>
         <button class="btn ghost" @click="emit('close')">Tutup</button>
       </header>
 

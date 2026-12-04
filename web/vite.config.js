@@ -12,6 +12,8 @@ export default defineConfig({
       '/api': 'http://localhost:4000',
       // Thumbnail galeri operator memakai /f/{id}.
       '^/f/[a-f0-9]{16}$': 'http://localhost:4000',
+      // Halaman kunci admin (hanya dipakai jika server dijalankan dengan AdminSecret).
+      '^/(login|logout)$': 'http://localhost:4000',
     },
   },
 })
