@@ -16,12 +16,32 @@ static partial class PhotoIds
     public static string New() => Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
 }
 
+/// <summary>Username Instagram tamu, disimpan tanpa "@" dan dalam huruf kecil.</summary>
+static partial class InstagramHandle
+{
+    // Aturan Instagram: huruf, angka, titik, garis bawah; maksimal 30 karakter; tidak diawali/diakhiri titik.
+    [GeneratedRegex(@"^[a-z0-9_](?:[a-z0-9._]{0,28}[a-z0-9_])?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Pattern();
+
+    public static bool IsValid([NotNullWhen(true)] string? handle) =>
+        handle is { Length: > 0 and <= 30 } && Pattern().IsMatch(handle) && !handle.Contains("..", StringComparison.Ordinal);
+
+    /// <summary>Buang spasi dan "@" di depan, jadikan huruf kecil. Null jika kosong atau tidak valid.</summary>
+    public static string? Normalize(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        var handle = input.Trim().TrimStart('@').ToLowerInvariant();
+        return IsValid(handle) ? handle : null;
+    }
+}
+
 record StoredPhoto(string Id, string File);
 
 /// <param name="Main">Foto berbingkai yang tampil di halaman tamu (versi terbaru).</param>
 /// <param name="PreviousMains">Versi foto berbingkai sebelumnya, dari yang tertua (asli kiosk) ke terbaru.</param>
 /// <param name="EditAllowed">Admin mengizinkan tamu mengedit sendiri lewat link-nya.</param>
 /// <param name="EditsUsed">Jumlah simpan oleh tamu sejak izin terakhir diberikan.</param>
+/// <param name="Instagram">Username Instagram tamu (tanpa "@"), untuk pencarian di halaman utama; null jika tidak diisi.</param>
 record SessionManifest(
     string Id,
     DateTime CreatedAt,
@@ -29,7 +49,8 @@ record SessionManifest(
     List<StoredPhoto> Photos,
     List<StoredPhoto>? PreviousMains = null,
     bool EditAllowed = false,
-    int EditsUsed = 0);
+    int EditsUsed = 0,
+    string? Instagram = null);
 
 enum GuestEditResult { Ok, NotFound, NotAllowed }
 
@@ -47,31 +68,39 @@ record StorageStats(
 /// <summary>
 /// Penyimpanan foto di disk:
 /// - photos/{id}.jpg: foto yang baru di-upload dan belum masuk sesi.
-/// - sessions/{yyyy-MM-dd_HH-mm-ss}_{sessionId}/: satu folder per sesi berisi bingkai.jpg,
+/// - sessions/@{instagram}_{yyyy-MM-dd_HH-mm-ss}/ (atau tanpa-ig_...): satu folder per sesi berisi bingkai.jpg,
 ///   foto-01.jpg, foto-02.jpg, ..., session.json, dan bingkai-edit-01.jpg, ... jika tamu mengedit sendiri.
-/// URL publik tetap memakai id foto; lokasi file dicari lewat indeks di memori.
+///   Folder format lama ({yyyy-MM-dd_HH-mm-ss}_{sessionId}) tetap dibaca.
+/// Id sesi dan id foto disimpan di session.json; URL publik memakai id, lokasi file dicari lewat indeks di memori.
 /// </summary>
 sealed partial class PhotoStore
 {
     private const string ManifestName = "session.json";
+    private const string TimestampFormat = "yyyy-MM-dd_HH-mm-ss";
+    private const string NoInstagramPrefix = "tanpa-ig";
 
     /// <summary>Batas simpan hasil edit tamu per izin; setelah itu izin otomatis mati.</summary>
     public const int MaxGuestEdits = 5;
 
-    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_([a-f0-9]{16})\z", RegexOptions.CultureInvariant)]
+    // Nama folder sesi yang dikenali. Folder lain di sessions/ diabaikan.
+    [GeneratedRegex(@"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-f0-9]{16}|(?:@[a-z0-9._]{1,30}|tanpa-ig)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{1,3})?)\z", RegexOptions.CultureInvariant)]
     private static partial Regex SessionFolderPattern();
 
     // Nama file di dalam folder sesi. Dicek saat membaca manifest supaya tidak bisa keluar folder.
     [GeneratedRegex(@"^(bingkai(-edit-\d{2})?|foto-\d{2})\.jpg\z", RegexOptions.CultureInvariant)]
     private static partial Regex SessionFilePattern();
 
+    private sealed record SessionMeta(string? Instagram, DateTime CreatedAt);
+
     private readonly string _photosDir;
     private readonly string _sessionsDir;
     private readonly ILogger _logger;
     private readonly ConcurrentDictionary<string, string> _photoPaths = new();
     private readonly ConcurrentDictionary<string, string> _sessionDirs = new();
+    // Username dan waktu per sesi, supaya daftar/pencarian tidak perlu membaca semua session.json.
+    private readonly ConcurrentDictionary<string, SessionMeta> _sessionMeta = new();
     private readonly Lock _sessionLock = new();
-    // Mengubah session.json yang sudah ada (izin edit, simpan hasil edit tamu) satu per satu.
+    // Mengubah session.json yang sudah ada (izin edit, simpan hasil edit tamu, hapus) satu per satu.
     private readonly SemaphoreSlim _manifestLock = new(1, 1);
 
     public PhotoStore(string storageDir, ILogger logger)
@@ -115,12 +144,14 @@ sealed partial class PhotoStore
 
     /// <summary>
     /// Buat sesi dan pindahkan foto-fotonya (yang masih lepas) ke folder sesi.
+    /// <paramref name="instagram"/> harus sudah dinormalisasi (lihat <see cref="InstagramHandle.Normalize"/>), atau null.
     /// Mengembalikan id sesi, atau pesan error jika foto tidak valid.
     /// </summary>
-    public (string? Id, string? Error) CreateSession(string mainId, IReadOnlyList<string> photoIds)
+    public (string? Id, string? Error) CreateSession(string mainId, IReadOnlyList<string> photoIds, string? instagram)
     {
         var all = photoIds.Prepend(mainId).ToList();
         if (all.Distinct().Count() != all.Count) return (null, "Foto yang sama dipakai lebih dari sekali.");
+        if (instagram is not null && !InstagramHandle.IsValid(instagram)) return (null, "Username Instagram tidak valid.");
 
         lock (_sessionLock)
         {
@@ -135,11 +166,12 @@ sealed partial class PhotoStore
             string sessionId;
             do sessionId = PhotoIds.New(); while (_sessionDirs.ContainsKey(sessionId));
             var createdAt = DateTime.UtcNow;
-            var folder = Path.Combine(_sessionsDir, FolderName(createdAt, sessionId));
+            var folder = NewSessionFolder(createdAt, instagram);
             Directory.CreateDirectory(folder);
 
             var main = new StoredPhoto(mainId, "bingkai.jpg");
             var photos = photoIds.Select((id, i) => new StoredPhoto(id, $"foto-{i + 1:00}.jpg")).ToList();
+            var manifest = new SessionManifest(sessionId, createdAt, main, photos, Instagram: instagram);
             var moved = new List<(string From, string To)>();
             try
             {
@@ -150,7 +182,7 @@ sealed partial class PhotoStore
                     File.Move(from, to);
                     moved.Add((from, to));
                 }
-                WriteManifest(folder, new SessionManifest(sessionId, createdAt, main, photos));
+                WriteManifest(folder, manifest);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -160,8 +192,8 @@ sealed partial class PhotoStore
                 throw;
             }
 
-            foreach (var (from, to) in moved) _photoPaths[Path.GetFileNameWithoutExtension(from)] = to;
-            _sessionDirs[sessionId] = folder;
+            Register(manifest, folder);
+            _statsCache = null;
             return (sessionId, null);
         }
     }
@@ -238,12 +270,28 @@ sealed partial class PhotoStore
         }
     }
 
-    public List<SessionManifest> ListSessions(int take) =>
-        _sessionDirs
-            .Select(s => ReadManifest(s.Value, s.Key))
-            .OfType<SessionManifest>()
-            .OrderByDescending(s => s.CreatedAt)
+    /// <summary>
+    /// Sesi terbaru untuk admin. <paramref name="query"/> (opsional) menyaring username Instagram yang
+    /// mengandung teks itu; "-" berarti hanya sesi tanpa username.
+    /// </summary>
+    public List<SessionManifest> ListSessions(int take, string? query = null)
+    {
+        var q = query?.Trim().TrimStart('@').ToLowerInvariant();
+        return ReadNewest(_sessionMeta.Where(s => string.IsNullOrEmpty(q)
+                || (q == "-" ? s.Value.Instagram is null : s.Value.Instagram?.Contains(q, StringComparison.Ordinal) == true)),
+            take);
+    }
+
+    /// <summary>Sesi milik satu username Instagram (cocok persis), terbaru dulu. Untuk pencarian publik.</summary>
+    public List<SessionManifest> FindByInstagram(string handle, int take) =>
+        ReadNewest(_sessionMeta.Where(s => s.Value.Instagram == handle), take);
+
+    private List<SessionManifest> ReadNewest(IEnumerable<KeyValuePair<string, SessionMeta>> sessions, int take) =>
+        sessions
+            .OrderByDescending(s => s.Value.CreatedAt)
             .Take(take)
+            .Select(s => _sessionDirs.TryGetValue(s.Key, out var folder) ? ReadManifest(folder, s.Key) : null)
+            .OfType<SessionManifest>()
             .ToList();
 
     /// <summary>Hapus permanen satu sesi beserta semua fotonya (halaman monitor admin).</summary>
@@ -256,6 +304,7 @@ sealed partial class PhotoStore
             var manifest = ReadManifest(folder, sessionId);
             Directory.Delete(folder, recursive: true);
             _sessionDirs.TryRemove(sessionId, out _);
+            _sessionMeta.TryRemove(sessionId, out _);
             if (manifest is not null)
                 foreach (var photo in AllFiles(manifest)) _photoPaths.TryRemove(photo.Id, out _);
             _statsCache = null;
@@ -285,10 +334,9 @@ sealed partial class PhotoStore
 
             if (!string.Equals(folder, _photosDir, StringComparison.OrdinalIgnoreCase))
             {
-                var match = SessionFolderPattern().Match(Path.GetFileName(folder));
-                var sessionId = match.Success ? match.Groups[1].Value : "";
-                var manifest = match.Success ? ReadManifest(folder, sessionId) : null;
-                if (manifest is null) return DeletePhotoResult.NotFound;
+                var manifest = ReadManifestAt(folder);
+                if (manifest is null || !_sessionDirs.TryGetValue(manifest.Id, out var indexed) || indexed != folder)
+                    return DeletePhotoResult.NotFound;
                 if (manifest.Main.Id == photoId) return DeletePhotoResult.IsMainPhoto;
                 WriteManifest(folder, manifest with
                 {
@@ -363,10 +411,10 @@ sealed partial class PhotoStore
             looseBytes += file.Length;
         }
 
-        // Nama folder sesi diawali tanggal lokal (yyyy-MM-dd), jadi "hari ini" cukup dicek dari namanya.
-        var today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var sessionsToday = _sessionDirs.Values.Count(f => Path.GetFileName(f).StartsWith(today, StringComparison.Ordinal));
-        var last = ListSessions(1).FirstOrDefault()?.CreatedAt;
+        var today = DateTime.Now.Date;
+        var metas = _sessionMeta.Values.ToList();
+        var sessionsToday = metas.Count(m => m.CreatedAt.ToLocalTime().Date == today);
+        DateTime? last = metas.Count > 0 ? metas.Max(m => m.CreatedAt) : null;
         var (diskTotal, diskFree) = DiskSpace(_sessionsDir);
 
         _statsCache = new StorageStats(
@@ -399,6 +447,14 @@ sealed partial class PhotoStore
     private static IEnumerable<StoredPhoto> AllFiles(SessionManifest m) =>
         m.Photos.Prepend(m.Main).Concat(m.PreviousMains ?? []);
 
+    private void Register(SessionManifest manifest, string folder)
+    {
+        _sessionDirs[manifest.Id] = folder;
+        _sessionMeta[manifest.Id] = new SessionMeta(manifest.Instagram, manifest.CreatedAt);
+        foreach (var photo in AllFiles(manifest))
+            _photoPaths[photo.Id] = Path.Combine(folder, photo.File);
+    }
+
     /// <summary>Tulis session.json lewat file sementara supaya tidak pernah setengah tertulis.</summary>
     private static void WriteManifest(string folder, SessionManifest manifest)
     {
@@ -408,18 +464,33 @@ sealed partial class PhotoStore
         File.Move(tempPath, path, overwrite: true);
     }
 
-    private static string FolderName(DateTime createdAtUtc, string sessionId) =>
-        $"{createdAtUtc.ToLocalTime().ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture)}_{sessionId}";
+    /// <summary>
+    /// Folder baru: @{instagram}_{waktu lokal} atau tanpa-ig_{waktu lokal}. Jika (sangat jarang) sudah ada,
+    /// diberi akhiran -2, -3, ... supaya tidak pernah menimpa sesi lain.
+    /// </summary>
+    private string NewSessionFolder(DateTime createdAtUtc, string? instagram)
+    {
+        var name = $"{(instagram is null ? NoInstagramPrefix : "@" + instagram)}_"
+            + createdAtUtc.ToLocalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture);
+        var folder = Path.Combine(_sessionsDir, name);
+        for (var n = 2; Directory.Exists(folder); n++) folder = Path.Combine(_sessionsDir, $"{name}-{n}");
+        return folder;
+    }
 
-    /// <summary>Baca session.json dan validasi ulang semua id dan nama file di dalamnya.</summary>
-    private SessionManifest? ReadManifest(string folder, string expectedId)
+    /// <summary>Format folder lama ({waktu}_{id}), hanya untuk migrasi sesi format paling lama.</summary>
+    private static string LegacyFolderName(DateTime createdAtUtc, string sessionId) =>
+        $"{createdAtUtc.ToLocalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture)}_{sessionId}";
+
+    /// <summary>Baca session.json dan validasi ulang id, username, dan semua nama file di dalamnya.</summary>
+    private static SessionManifest? ReadManifestAt(string folder)
     {
         try
         {
             var path = Path.Combine(folder, ManifestName);
             if (!File.Exists(path)) return null;
             var m = JsonSerializer.Deserialize<SessionManifest>(File.ReadAllText(path), JsonSerializerOptions.Web);
-            if (m is null || m.Id != expectedId || m.Main is null || m.Photos is null) return null;
+            if (m is null || !PhotoIds.IsValid(m.Id) || m.Main is null || m.Photos is null) return null;
+            if (m.Instagram is not null && !InstagramHandle.IsValid(m.Instagram)) return null;
             if (!AllFiles(m).All(p => p is not null && PhotoIds.IsValid(p.Id) && p.File is not null && SessionFilePattern().IsMatch(p.File)))
                 return null;
             return m;
@@ -429,6 +500,9 @@ sealed partial class PhotoStore
             return null;
         }
     }
+
+    private static SessionManifest? ReadManifest(string folder, string expectedId) =>
+        ReadManifestAt(folder) is { } m && m.Id == expectedId ? m : null;
 
     private void BuildIndex()
     {
@@ -440,18 +514,19 @@ sealed partial class PhotoStore
 
         foreach (var folder in Directory.EnumerateDirectories(_sessionsDir))
         {
-            var match = SessionFolderPattern().Match(Path.GetFileName(folder));
-            if (!match.Success) continue;
-            var sessionId = match.Groups[1].Value;
-            var manifest = ReadManifest(folder, sessionId);
+            if (!SessionFolderPattern().IsMatch(Path.GetFileName(folder))) continue;
+            var manifest = ReadManifestAt(folder);
             if (manifest is null)
             {
                 _logger.LogWarning("Folder sesi {Folder} dilewati: session.json tidak ada atau tidak valid.", folder);
                 continue;
             }
-            _sessionDirs[sessionId] = folder;
-            foreach (var photo in AllFiles(manifest))
-                _photoPaths[photo.Id] = Path.Combine(folder, photo.File);
+            if (_sessionDirs.ContainsKey(manifest.Id))
+            {
+                _logger.LogWarning("Folder sesi {Folder} dilewati: id sesi {Id} sudah dipakai folder lain.", folder, manifest.Id);
+                continue;
+            }
+            Register(manifest, folder);
         }
 
         _logger.LogInformation("Indeks foto: {Photos} foto, {Sessions} sesi.", _photoPaths.Count, _sessionDirs.Count);
@@ -460,7 +535,7 @@ sealed partial class PhotoStore
     private sealed record FlatSession(string Main, List<string> Photos, DateTime CreatedAt);
 
     /// <summary>
-    /// Sesi format lama (sessions/{id}.json, foto di photos/) dipindahkan ke format folder.
+    /// Sesi format paling lama (sessions/{id}.json, foto di photos/) dipindahkan ke format folder.
     /// Aman dijalankan berulang: file lama baru dihapus setelah folder baru lengkap.
     /// </summary>
     private void MigrateFlatSessions()
@@ -474,7 +549,7 @@ sealed partial class PhotoStore
                 var old = JsonSerializer.Deserialize<FlatSession>(File.ReadAllText(file), JsonSerializerOptions.Web);
                 if (old is null || !PhotoIds.IsValid(old.Main) || old.Photos is null || !old.Photos.All(PhotoIds.IsValid)) continue;
 
-                var folder = Path.Combine(_sessionsDir, FolderName(old.CreatedAt, sessionId));
+                var folder = Path.Combine(_sessionsDir, LegacyFolderName(old.CreatedAt, sessionId));
                 Directory.CreateDirectory(folder);
                 var main = new StoredPhoto(old.Main, "bingkai.jpg");
                 var photos = old.Photos.Select((id, i) => new StoredPhoto(id, $"foto-{i + 1:00}.jpg")).ToList();

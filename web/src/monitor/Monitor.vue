@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import {
   ApiError,
   getStats,
-  listSessions,
+  listSessionsFiltered,
   getSessionDetail,
   deleteSession,
   deletePhoto,
@@ -21,6 +21,8 @@ const NEW_BADGE_MS = 60_000
 const stats = ref(null)
 const sessions = ref([])
 const limit = ref(PAGE_SIZE)
+const filter = ref('') // saring username Instagram (sebagian nama juga cocok); "-" = tanpa username
+let filterTimer = 0
 const lastUpdated = ref(null)
 const connectionError = ref('')
 const notice = ref('')
@@ -42,7 +44,7 @@ let clockTimer = 0
 
 async function refresh() {
   try {
-    const [s, list] = await Promise.all([getStats(), listSessions(limit.value)])
+    const [s, list] = await Promise.all([getStats(), listSessionsFiltered(limit.value, filter.value.trim())])
     stats.value = s
     for (const item of list) if (!firstSeen.has(item.id)) firstSeen.set(item.id, knownLoaded ? Date.now() : 0)
     knownLoaded = true
@@ -67,6 +69,14 @@ function handleError(e) {
     e instanceof ApiError && e.serverDown
       ? 'Server tidak bisa dihubungi. Data di bawah mungkin bukan yang terbaru.'
       : 'Permintaan ke server gagal.'
+}
+
+function onFilterInput() {
+  clearTimeout(filterTimer)
+  filterTimer = setTimeout(() => {
+    limit.value = PAGE_SIZE
+    refresh()
+  }, 300)
 }
 
 function loadMore() {
@@ -321,6 +331,10 @@ onBeforeUnmount(() => {
 
     <!-- ========== Daftar sesi ========== -->
     <section class="toolbar">
+      <label class="filter">
+        <span>@</span>
+        <input v-model="filter" placeholder="cari username (ketik - untuk tanpa IG)" spellcheck="false" autocapitalize="none" @input="onFilterInput" />
+      </label>
       <label class="check">
         <input type="checkbox" :checked="allSelected" :disabled="!sessions.length" @change="toggleSelectAll" />
         <span>{{ selected.size ? `${selected.size} dipilih` : 'Pilih semua' }}</span>
@@ -349,7 +363,10 @@ onBeforeUnmount(() => {
           <img :src="`/f/${s.main}`" loading="lazy" decoding="async" alt="" />
         </button>
         <div class="card-info">
-          <span class="time">{{ formatDate(s.createdAt) }}</span>
+          <span class="who">
+            <span class="handle" :class="{ none: !s.instagram }">{{ s.instagram ? `@${s.instagram}` : 'tanpa IG' }}</span>
+            <span class="time">{{ formatDate(s.createdAt) }}</span>
+          </span>
           <span class="badges">
             <span v-if="isNew(s.id)" class="badge new">Baru</span>
             <span v-if="s.editAllowed" class="badge">Edit aktif</span>
@@ -359,9 +376,9 @@ onBeforeUnmount(() => {
       <p v-if="stats && !sessions.length" class="empty">Belum ada sesi foto.</p>
     </section>
 
-    <div v-if="stats && sessions.length < stats.sessions" class="more">
+    <div v-if="stats && sessions.length >= limit" class="more">
       <button class="btn small ghost" @click="loadMore">
-        Tampilkan lebih banyak ({{ sessions.length }} dari {{ stats.sessions }})
+        Tampilkan lebih banyak ({{ sessions.length }} ditampilkan)
       </button>
     </div>
 
@@ -371,7 +388,8 @@ onBeforeUnmount(() => {
         <header class="sheet-head">
           <div>
             <p class="eyebrow">Sesi tamu</p>
-            <h2>{{ detail.createdAt ? formatDate(detail.createdAt) : 'Memuat…' }}</h2>
+            <h2>{{ detail.instagram ? `@${detail.instagram}` : 'Tanpa username IG' }}</h2>
+            <p v-if="detail.createdAt" class="sub-date">{{ formatDate(detail.createdAt) }}</p>
             <p v-if="detail.folder" class="mono">{{ detail.folder }}</p>
           </div>
           <button class="btn small ghost" @click="detail = null">Tutup</button>
@@ -683,6 +701,62 @@ h1 {
   width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: contain;
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 260px;
+  max-width: 420px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.filter span {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.handle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+
+.handle.none {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.who .time {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.sub-date {
+  margin: 0 0 4px;
+  color: var(--text-muted);
 }
 
 .card-info {

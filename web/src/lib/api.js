@@ -60,13 +60,26 @@ export const uploadPhoto = (blob) =>
     body: blob,
   })
 
-/** Kelompokkan foto template (main) + foto mentah ke satu sesi. Respons: { id, url }. */
-export const createSession = (main, photos) =>
+/**
+ * Kelompokkan foto template (main) + foto mentah ke satu sesi. Respons: { id, url }.
+ * instagram: username tanpa "@" (huruf kecil), atau null jika tamu tidak mengisi.
+ */
+export const createSession = (main, photos, instagram = null) =>
   request('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ main, photos }),
+    body: JSON.stringify({ main, photos, instagram }),
   })
+
+/** Bentuk username Instagram yang valid: huruf kecil, angka, titik, garis bawah; maks 30; tanpa titik di awal/akhir. */
+export const INSTAGRAM_MAX = 30
+export const cleanInstagram = (text) =>
+  text.toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9._]/g, '').slice(0, INSTAGRAM_MAX)
+export const isValidInstagram = (handle) =>
+  /^[a-z0-9_](?:[a-z0-9._]{0,28}[a-z0-9_])?$/.test(handle) && !handle.includes('..')
+
+export const listSessionsFiltered = (limit, q) =>
+  request(`/api/sessions?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`)
 
 export const listSessions = (limit) => request(limit ? `/api/sessions?limit=${limit}` : '/api/sessions')
 

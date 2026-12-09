@@ -20,7 +20,7 @@ Kestrel mendengarkan di `http://localhost:4000` dan `http://localhost:3000`.
 - Port 4000 = ADMIN. Menyajikan aplikasi Vue dan semua `/api/*`. Di laptop tanpa kunci (hanya localhost).
   Port 4000 boleh dibuka ke internet HANYA jika `AdminSecret` diisi (lihat "Kunci admin") dan HANYA lewat HTTPS.
 - Port 3000 = PUBLIK, di-forward ke internet lewat VS Code Ports (Dev Tunnels).
-  Hanya boleh mengakses: GET `/p/{id}`, `/f/{id}`, `/d/{id}`, `/s/{id}`, `/e/{id}`, `/e/{id}/session`,
+  Hanya boleh mengakses: GET `/` (diubah ke `/cari` di middleware), `/cari`, `/p/{id}`, `/f/{id}`, `/d/{id}`, `/s/{id}`, `/e/{id}`, `/e/{id}/session`,
   GET aset editor tamu di `/g/...` (tanpa `..`), dan POST `/e/{id}/bingkai`. Aplikasi admin dan `/api` tetap 404.
 - Di VPS (Docker, lihat `DEPLOY.md`): server memakai `ListenAnyIP=true` di dalam container. Caddy (port 80/443,
   HTTPS otomatis) meneruskan `PHOTOBOX_SITE` ke port 3000 dan `PHOTOBOX_ADMIN_SITE` ke port 4000.
@@ -46,10 +46,12 @@ Admin (port 4000):
 - `GET /api/config`: `{ "publicBaseUrl": string | null }`
 - `PUT /api/config`: body `{ "publicBaseUrl": string | null }`, bisa diubah saat runtime tanpa restart.
 - `GET /api/photos`: daftar foto terbaru (id, waktu dibuat).
-- `POST /api/sessions`: body `{ "main": string, "photos": string[] }` berisi id foto yang sudah di-upload
-  (`main` = foto berbingkai, `photos` = semua foto asli sesi itu). Respons: `{ "id": string, "url": string | null }`;
-  `url` mengarah ke `/s/{id}`, atau null jika URL publik belum diatur.
-- `GET /api/sessions`: daftar sesi terbaru (id, main, photoCount, createdAt, editAllowed, editsUsed), untuk galeri operator.
+- `POST /api/sessions`: body `{ "main": string, "photos": string[], "instagram": string | null }` berisi id foto
+  yang sudah di-upload (`main` = foto berbingkai, `photos` = semua foto asli sesi itu) dan username Instagram tamu
+  (boleh dengan/tanpa "@"; null jika tidak diisi; jika diisi tapi tidak valid = 400).
+  Respons: `{ "id": string, "url": string | null }`; `url` mengarah ke `/s/{id}`, atau null jika URL publik belum diatur.
+- `GET /api/sessions?limit=&q=`: daftar sesi terbaru (id, main, photoCount, createdAt, editAllowed, editsUsed, instagram),
+  untuk galeri operator. `q` menyaring username yang mengandung teks itu; `q=-` = hanya sesi tanpa username.
 - `PUT /api/sessions/{id}/edit`: body `{ "allowed": bool }`. Izinkan/cabut izin tamu mengedit sendiri.
   Respons `{ "editAllowed", "editsUsed", "maxEdits" }`. Menyalakan izin lagi mengulang jatah ke 0.
 
@@ -64,6 +66,9 @@ Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/moni
 - `DELETE /api/photos/loose`: hapus foto lepas yang berumur > 15 menit. Respons `{ deleted }`.
 
 Publik (port 3000):
+- `GET /` dan `GET /cari?u={username}`: halaman utama domain tamu = pencarian sesi berdasarkan username Instagram.
+  Hanya hasil yang **cocok persis** (tanpa membedakan huruf besar/kecil, "@" boleh diketik) yang ditampilkan,
+  berisi foto berbingkai, tanggal, dan link ke `/s/{id}`. Tidak ada daftar semua sesi.
 - `GET /p/{id}`: halaman HTML mobile-friendly berisi foto, tombol "Download Foto",
   dan petunjuk untuk iPhone (tekan lama lalu Simpan ke Foto).
 - `GET /f/{id}`: file JPEG inline.
@@ -84,8 +89,12 @@ Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `Phot
   di SETIAP route yang menerima id, sebelum menyentuh file system.
 - Foto yang baru di-upload disimpan sementara di `server/photos/{id}.jpg`. Saat `POST /api/sessions`,
   semua foto sesi dipindahkan ke satu folder per sesi:
-  `server/sessions/{yyyy-MM-dd_HH-mm-ss}_{sessionId}/` berisi `bingkai.jpg`, `foto-01.jpg`, `foto-02.jpg`, ...
-  dan `session.json` (pemetaan id foto ke nama file). Logika ini ada di `server/PhotoStore.cs`.
+  `server/sessions/@{instagram}_{yyyy-MM-dd_HH-mm-ss}/` (tanpa username: `tanpa-ig_{yyyy-MM-dd_HH-mm-ss}/`,
+  jika bentrok diberi akhiran `-2`, `-3`, ...) berisi `bingkai.jpg`, `foto-01.jpg`, `foto-02.jpg`, ... dan
+  `session.json` (id sesi, username, pemetaan id foto ke nama file). Logika ini ada di `server/PhotoStore.cs`.
+  Folder format lama `{yyyy-MM-dd_HH-mm-ss}_{sessionId}/` tetap dibaca. Indeks memakai id di `session.json`.
+- Username Instagram disimpan tanpa "@" dan huruf kecil; valid = huruf, angka, titik, garis bawah, maks 30,
+  tidak diawali/diakhiri titik, tanpa titik ganda (`InstagramHandle` di `PhotoStore.cs`, `isValidInstagram` di web).
 - URL publik tetap memakai id foto; lokasi file dicari lewat indeks di memori yang dibangun saat server menyala.
   Foto yang sudah masuk sesi tidak boleh dipakai di sesi lain.
 - Id sesi memakai format dan validasi yang sama dengan id foto. Isi `session.json` divalidasi ulang saat dibaca:
@@ -94,8 +103,9 @@ Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `Phot
   `bingkai.jpg` asli dari kiosk tidak pernah ditimpa. `session.json` ditulis lewat file sementara (atomik).
 - Sesi format lama (`server/sessions/{id}.json` + foto di `server/photos/`) dipindahkan otomatis ke format folder
   saat server menyala.
-- Satu-satunya halaman publik yang menampilkan lebih dari satu foto adalah `/s/{id}`, dan isinya hanya
-  foto dari sesi itu. Tidak ada halaman publik yang menampilkan daftar semua foto atau semua sesi.
+- Halaman publik yang menampilkan lebih dari satu foto hanya `/s/{id}` (foto dari sesi itu saja) dan hasil
+  pencarian `/cari` (hanya sesi milik username yang dicari, cocok persis). Tidak ada halaman publik yang
+  menampilkan daftar semua foto atau semua sesi, dan pencarian sebagian nama tidak tersedia untuk publik.
 
 ## Format template
 Template ada di `web/public/templates/`. Setiap template terdiri dari PNG frame dengan
@@ -112,10 +122,12 @@ Filter opsional hanya mengenai foto, lalu PNG frame digambar di atasnya. Hasil a
 ## Alur sesi
 Beranda (preview template, tombol Mulai) → tutorial bersiap 15 detik (bisa dilewati) →
 8 foto dengan hitung mundur 5 detik per foto → pilih retake (timer 20 detik; sekali, maksimal 3 foto,
-foto baru menggantikan foto lama di posisi yang sama) → editor dengan timer 30 detik (pilih bingkai,
+foto baru menggantikan foto lama di posisi yang sama) → editor dengan timer `EDIT_SECONDS` (pilih bingkai,
 pilih foto per slot, geser posisi, balik horizontal/vertikal, zoom 100–300% per foto, filter; waktu habis =
-otomatis disimpan) → upload foto berbingkai + 8 foto asli → `POST /api/sessions` → QR ke `/s/{id}`
-(layar hasil 60 detik). Konstanta waktu ada di bagian atas `web/src/App.vue`.
+otomatis lanjut) → layar username Instagram (wajib; keyboard di layar `HandleKeyboard.vue`; timer 45 detik,
+waktu habis = disimpan tanpa username jika belum valid) → upload foto berbingkai + 8 foto asli →
+`POST /api/sessions` → QR ke `/s/{id}` + petunjuk mencari @username di domain publik (layar hasil 60 detik).
+Konstanta waktu ada di bagian atas `web/src/App.vue`.
 
 ## Kamera
 - Pakai `navigator.mediaDevices.getUserMedia`, minta resolusi ideal 1920x1080.

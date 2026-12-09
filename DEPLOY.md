@@ -190,6 +190,15 @@ ssh -N -L 4000:localhost:4000 USER@IP-VPS
 Biarkan jendela itu terbuka, lalu buka `http://localhost:4000` (atau double-click `start.cmd`).
 Kunci admin tetap diminta. Pastikan server photobox lokal di laptop tidak sedang menyala.
 
+## 9a. Halaman pencarian untuk tamu (domain utama)
+
+`https://nhkbp-lontar.online` menampilkan halaman **"Cari fotomu"**. Tamu mengetik username Instagram yang
+diisi saat berfoto, lalu melihat dan mengunduh sesi fotonya. Hanya username yang **cocok persis** yang
+menampilkan hasil, jadi orang lain tidak bisa melihat-lihat foto semua tamu. Sesi yang disimpan tanpa username
+hanya bisa dibuka lewat QR atau dicari admin di halaman Monitor.
+
+Tombol **Edit Foto Sendiri** tetap hanya muncul jika admin menyalakan izinnya (lihat README bagian 6a).
+
 ## 10. Memantau foto dan penyimpanan
 
 ### Halaman Monitor (paling mudah)
