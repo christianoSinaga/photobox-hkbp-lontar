@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.Features;
@@ -181,6 +182,68 @@ api.MapPut("/sessions/{id}/edit", async (string id, EditPermissionRequest body) 
         : Results.Ok(new EditPermission(session.EditAllowed, session.EditsUsed, PhotoStore.MaxGuestEdits));
 });
 
+// ---------- Monitor (admin): pantau, unduh, dan hapus foto. Halaman: /monitor ----------
+
+app.MapGet("/monitor", () =>
+{
+    var page = Path.Combine(app.Environment.WebRootPath ?? "", "monitor.html");
+    return File.Exists(page) ? Results.File(page, "text/html; charset=utf-8") : Results.NotFound();
+});
+
+api.MapGet("/stats", () => store.GetStats());
+
+api.MapGet("/sessions/{id}", (string id) =>
+{
+    var session = PhotoIds.IsValid(id) ? store.GetSession(id) : null;
+    if (session is null) return Results.NotFound();
+    List<string> Existing(IEnumerable<StoredPhoto> photos) =>
+        photos.Select(p => p.Id).Where(p => store.GetPhotoPath(p) is not null).ToList();
+    return Results.Ok(new SessionDetail(
+        session.Id,
+        session.CreatedAt,
+        Path.GetFileName(store.GetSessionFolder(id) ?? ""),
+        session.Main.Id,
+        Existing(session.Photos),
+        Existing(Enumerable.Reverse(session.PreviousMains ?? [])),
+        session.EditAllowed,
+        session.EditsUsed));
+});
+
+// ZIP satu sesi, atau beberapa sesi sekaligus: /api/sessions/zip?ids=a,b,c (satu folder per sesi di dalam ZIP).
+api.MapGet("/sessions/{id}/zip", async (string id, HttpContext ctx) =>
+{
+    var folder = PhotoIds.IsValid(id) ? store.GetSessionFolder(id) : null;
+    if (folder is null) return Results.NotFound();
+    await WriteZipAsync(ctx, $"{Path.GetFileName(folder)}.zip", [folder]);
+    return Results.Empty;
+});
+
+api.MapGet("/sessions/zip", async (string? ids, HttpContext ctx) =>
+{
+    var list = (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Distinct().ToList();
+    if (list.Count == 0 || list.Count > 500 || !list.All(PhotoIds.IsValid))
+        return Results.BadRequest(new { error = "Daftar sesi tidak valid." });
+    var folders = list.Select(store.GetSessionFolder).OfType<string>().ToList();
+    if (folders.Count == 0) return Results.NotFound();
+    await WriteZipAsync(ctx, $"photobox-{DateTime.Now:yyyy-MM-dd_HH-mm}_{folders.Count}-sesi.zip", folders);
+    return Results.Empty;
+});
+
+api.MapDelete("/sessions/{id}", async (string id) =>
+    await store.DeleteSessionAsync(id) ? Results.NoContent() : Results.NotFound());
+
+api.MapDelete("/photos/loose", () =>
+    Results.Ok(new { deleted = store.DeleteLoosePhotos(TimeSpan.FromMinutes(15)) }));
+
+api.MapDelete("/photos/{id}", async (string id) => await store.DeletePhotoAsync(id) switch
+{
+    PhotoStore.DeletePhotoResult.Deleted => Results.NoContent(),
+    PhotoStore.DeletePhotoResult.IsMainPhoto => Results.Conflict(
+        new { error = "Foto berbingkai utama tidak bisa dihapus sendiri. Hapus sesinya." }),
+    _ => Results.NotFound(),
+});
+
 // ---------- Publik (port 3000, juga bisa diakses dari port 4000) ----------
 
 app.MapGet("/s/{id}", (string id) =>
@@ -256,6 +319,32 @@ app.MapGet("/d/{id}", (string id) =>
 
 app.Run();
 
+/// <summary>
+/// Kirim ZIP sambil dibuat (streaming), tanpa menampung seluruh isinya di RAM atau disk.
+/// JPEG disimpan tanpa kompresi ulang (sudah terkompresi), jadi cepat.
+/// </summary>
+static async Task WriteZipAsync(HttpContext ctx, string fileName, IReadOnlyList<string> folders)
+{
+    ctx.Response.ContentType = "application/zip";
+    ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"{fileName}\"";
+    // ZipArchive menulis direktori ZIP secara sinkron; diizinkan khusus untuk respons ini.
+    var bodyControl = ctx.Features.Get<IHttpBodyControlFeature>();
+    if (bodyControl is not null) bodyControl.AllowSynchronousIO = true;
+
+    using var zip = new ZipArchive(ctx.Response.Body, ZipArchiveMode.Create, leaveOpen: true);
+    foreach (var folder in folders)
+    {
+        var prefix = folders.Count > 1 ? Path.GetFileName(folder) + "/" : "";
+        foreach (var file in Directory.EnumerateFiles(folder, "*.jpg").Order(StringComparer.Ordinal))
+        {
+            var entry = zip.CreateEntry(prefix + Path.GetFileName(file), CompressionLevel.NoCompression);
+            await using var source = File.OpenRead(file);
+            await using var target = entry.Open();
+            await source.CopyToAsync(target, ctx.RequestAborted);
+        }
+    }
+}
+
 static int GuestEditsLeft(SessionManifest s) =>
     s.EditAllowed ? Math.Max(0, PhotoStore.MaxGuestEdits - s.EditsUsed) : 0;
 
@@ -318,6 +407,9 @@ record EditPermissionRequest(bool Allowed);
 record EditPermission(bool EditAllowed, int EditsUsed, int MaxEdits);
 record GuestSession(bool Allowed, int EditsLeft, string Main, List<string> Photos);
 record GuestEditSaved(string Main, int EditsLeft);
+record SessionDetail(
+    string Id, DateTime CreatedAt, string Folder, string Main, List<string> Photos,
+    List<string> PreviousMains, bool EditAllowed, int EditsUsed);
 
 /// <summary>URL publik disimpan di memori dan di disk, supaya tetap ada setelah server restart.</summary>
 sealed class ConfigStore

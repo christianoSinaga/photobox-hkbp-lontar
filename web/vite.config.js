@@ -6,6 +6,8 @@ export default defineConfig({
   build: {
     outDir: '../server/wwwroot',
     emptyOutDir: true,
+    // Aplikasi kiosk + halaman monitor admin (/monitor). Editor tamu dibuild terpisah (vite.guest.config.js).
+    rollupOptions: { input: ['index.html', 'monitor.html'] },
   },
   server: {
     proxy: {

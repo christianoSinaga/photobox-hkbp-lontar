@@ -33,6 +33,17 @@ record SessionManifest(
 
 enum GuestEditResult { Ok, NotFound, NotAllowed }
 
+record StorageStats(
+    int Sessions,
+    int SessionsToday,
+    int Photos,
+    long PhotoBytes,
+    int LoosePhotos,
+    long LoosePhotoBytes,
+    long? DiskTotalBytes,
+    long? DiskFreeBytes,
+    DateTime? LastSessionAt);
+
 /// <summary>
 /// Penyimpanan foto di disk:
 /// - photos/{id}.jpg: foto yang baru di-upload dan belum masuk sesi.
@@ -234,6 +245,153 @@ sealed partial class PhotoStore
             .OrderByDescending(s => s.CreatedAt)
             .Take(take)
             .ToList();
+
+    /// <summary>Hapus permanen satu sesi beserta semua fotonya (halaman monitor admin).</summary>
+    public async Task<bool> DeleteSessionAsync(string sessionId)
+    {
+        await _manifestLock.WaitAsync();
+        try
+        {
+            if (!PhotoIds.IsValid(sessionId) || !_sessionDirs.TryGetValue(sessionId, out var folder)) return false;
+            var manifest = ReadManifest(folder, sessionId);
+            Directory.Delete(folder, recursive: true);
+            _sessionDirs.TryRemove(sessionId, out _);
+            if (manifest is not null)
+                foreach (var photo in AllFiles(manifest)) _photoPaths.TryRemove(photo.Id, out _);
+            _statsCache = null;
+            _logger.LogInformation("Sesi {Id} dihapus dari halaman monitor.", sessionId);
+            return true;
+        }
+        finally
+        {
+            _manifestLock.Release();
+        }
+    }
+
+    public enum DeletePhotoResult { Deleted, NotFound, IsMainPhoto }
+
+    /// <summary>
+    /// Hapus permanen satu foto: foto lepas, foto asli sesi, atau versi berbingkai lama.
+    /// Foto berbingkai utama tidak bisa dihapus sendiri (halaman tamu akan rusak); hapus sesinya.
+    /// </summary>
+    public async Task<DeletePhotoResult> DeletePhotoAsync(string photoId)
+    {
+        await _manifestLock.WaitAsync();
+        try
+        {
+            var path = GetPhotoPath(photoId);
+            if (path is null) return DeletePhotoResult.NotFound;
+            var folder = Path.GetDirectoryName(path)!;
+
+            if (!string.Equals(folder, _photosDir, StringComparison.OrdinalIgnoreCase))
+            {
+                var match = SessionFolderPattern().Match(Path.GetFileName(folder));
+                var sessionId = match.Success ? match.Groups[1].Value : "";
+                var manifest = match.Success ? ReadManifest(folder, sessionId) : null;
+                if (manifest is null) return DeletePhotoResult.NotFound;
+                if (manifest.Main.Id == photoId) return DeletePhotoResult.IsMainPhoto;
+                WriteManifest(folder, manifest with
+                {
+                    Photos = manifest.Photos.Where(p => p.Id != photoId).ToList(),
+                    PreviousMains = (manifest.PreviousMains ?? []).Where(p => p.Id != photoId).ToList(),
+                });
+            }
+
+            File.Delete(path);
+            _photoPaths.TryRemove(photoId, out _);
+            _statsCache = null;
+            return DeletePhotoResult.Deleted;
+        }
+        finally
+        {
+            _manifestLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Hapus foto lepas (ter-upload tapi sesinya tidak jadi). Hanya yang lebih tua dari <paramref name="minAge"/>,
+    /// supaya foto dari sesi yang sedang diunggah tidak ikut terhapus. Mengembalikan jumlah foto yang dihapus.
+    /// </summary>
+    public int DeleteLoosePhotos(TimeSpan minAge)
+    {
+        lock (_sessionLock)
+        {
+            var cutoff = DateTime.UtcNow - minAge;
+            var deleted = 0;
+            foreach (var file in new DirectoryInfo(_photosDir).EnumerateFiles("*.jpg"))
+            {
+                var id = Path.GetFileNameWithoutExtension(file.Name);
+                if (!PhotoIds.IsValid(id) || file.LastWriteTimeUtc > cutoff) continue;
+                file.Delete();
+                _photoPaths.TryRemove(id, out _);
+                deleted++;
+            }
+            _statsCache = null;
+            return deleted;
+        }
+    }
+
+    /// <summary>Folder sesi di disk (untuk ZIP di halaman monitor), atau null jika tidak ada.</summary>
+    public string? GetSessionFolder(string sessionId) =>
+        PhotoIds.IsValid(sessionId) && _sessionDirs.TryGetValue(sessionId, out var folder) && Directory.Exists(folder)
+            ? folder
+            : null;
+
+    private StorageStats? _statsCache;
+    private DateTime _statsCachedAt;
+
+    /// <summary>
+    /// Ringkasan untuk halaman monitor: jumlah sesi/foto, ukuran foto, dan sisa disk.
+    /// Hasil disimpan 5 detik supaya banyak tab monitor yang terbuka tidak membebani disk.
+    /// </summary>
+    public StorageStats GetStats()
+    {
+        if (_statsCache is not null && DateTime.UtcNow - _statsCachedAt < TimeSpan.FromSeconds(5)) return _statsCache;
+
+        var photos = 0;
+        long photoBytes = 0;
+        foreach (var file in new DirectoryInfo(_sessionsDir).EnumerateFiles("*.jpg", SearchOption.AllDirectories))
+        {
+            photos++;
+            photoBytes += file.Length;
+        }
+        var loosePhotos = 0;
+        long looseBytes = 0;
+        foreach (var file in new DirectoryInfo(_photosDir).EnumerateFiles("*.jpg"))
+        {
+            loosePhotos++;
+            looseBytes += file.Length;
+        }
+
+        // Nama folder sesi diawali tanggal lokal (yyyy-MM-dd), jadi "hari ini" cukup dicek dari namanya.
+        var today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var sessionsToday = _sessionDirs.Values.Count(f => Path.GetFileName(f).StartsWith(today, StringComparison.Ordinal));
+        var last = ListSessions(1).FirstOrDefault()?.CreatedAt;
+        var (diskTotal, diskFree) = DiskSpace(_sessionsDir);
+
+        _statsCache = new StorageStats(
+            _sessionDirs.Count, sessionsToday, photos, photoBytes, loosePhotos, looseBytes, diskTotal, diskFree, last);
+        _statsCachedAt = DateTime.UtcNow;
+        return _statsCache;
+    }
+
+    /// <summary>Ukuran dan sisa ruang disk tempat folder foto berada (di Docker: volume /data).</summary>
+    private static (long? Total, long? Free) DiskSpace(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var drive = DriveInfo.GetDrives()
+                .Where(d => d.IsReady && full.StartsWith(d.RootDirectory.FullName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(d => d.RootDirectory.FullName.Length)
+                .FirstOrDefault();
+            return drive is null ? (null, null) : (drive.TotalSize, drive.AvailableFreeSpace);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return (null, null);
+        }
+    }
 
     // ---------- Internal ----------
 

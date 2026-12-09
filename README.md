@@ -138,6 +138,17 @@ otomatis kembali memakainya.
 
 ---
 
+## 6b. Memantau, mengunduh, dan menghapus foto
+
+Buka halaman **Monitor** di browser lain (bukan di layar kiosk):
+- di laptop server: `http://localhost:4000/monitor`
+- di VPS: `https://admin.nhkbp-lontar.online/monitor` (lihat DEPLOY.md)
+
+Di sana terlihat jumlah tamu, sisa disk, dan semua sesi foto secara live. Foto bisa diunduh satu per satu
+atau sebagai ZIP, dan bisa dihapus (permanen, selalu ada konfirmasi).
+
+---
+
 ## 6a. Tamu ingin mengedit fotonya sendiri di HP
 
 Secara default tamu hanya bisa melihat dan mengunduh. Jika tamu meminta:

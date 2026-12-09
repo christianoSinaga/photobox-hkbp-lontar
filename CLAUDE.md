@@ -53,6 +53,16 @@ Admin (port 4000):
 - `PUT /api/sessions/{id}/edit`: body `{ "allowed": bool }`. Izinkan/cabut izin tamu mengedit sendiri.
   Respons `{ "editAllowed", "editsUsed", "maxEdits" }`. Menyalakan izin lagi mengulang jatah ke 0.
 
+Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/monitor.html` + `web/src/monitor/`):
+- `GET /api/stats`: `{ sessions, sessionsToday, photos, photoBytes, loosePhotos, loosePhotoBytes,
+  diskTotalBytes, diskFreeBytes, lastSessionAt }` (di-cache 5 detik).
+- `GET /api/sessions/{id}`: detail `{ id, createdAt, folder, main, photos, previousMains, editAllowed, editsUsed }`.
+- `GET /api/sessions/{id}/zip` dan `GET /api/sessions/zip?ids=a,b,c`: ZIP streaming (tanpa buffer di RAM/disk).
+- `DELETE /api/sessions/{id}`: hapus permanen satu sesi.
+- `DELETE /api/photos/{id}`: hapus permanen satu foto (foto lepas, foto asli, atau versi lama); foto berbingkai
+  utama sesi ditolak 409 (hapus sesinya saja).
+- `DELETE /api/photos/loose`: hapus foto lepas yang berumur > 15 menit. Respons `{ deleted }`.
+
 Publik (port 3000):
 - `GET /p/{id}`: halaman HTML mobile-friendly berisi foto, tombol "Download Foto",
   dan petunjuk untuk iPhone (tekan lama lalu Simpan ke Foto).

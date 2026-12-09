@@ -68,7 +68,34 @@ export const createSession = (main, photos) =>
     body: JSON.stringify({ main, photos }),
   })
 
-export const listSessions = () => request('/api/sessions')
+export const listSessions = (limit) => request(limit ? `/api/sessions?limit=${limit}` : '/api/sessions')
+
+// ---------- Monitor (admin) ----------
+
+/** { sessions, sessionsToday, photos, photoBytes, loosePhotos, loosePhotoBytes, diskTotalBytes, diskFreeBytes, lastSessionAt } */
+export const getStats = () => request('/api/stats')
+
+/** { id, createdAt, folder, main, photos, previousMains, editAllowed, editsUsed } */
+export const getSessionDetail = (id) => request(`/api/sessions/${id}`)
+
+async function send(path, method) {
+  let res
+  try {
+    res = await fetch(path, { method })
+  } catch {
+    throw new ApiError('network')
+  }
+  if (!res.ok) throw new ApiError('http', res.status)
+  return res.status === 204 ? null : res.json()
+}
+
+export const deleteSession = (id) => send(`/api/sessions/${id}`, 'DELETE')
+export const deletePhoto = (id) => send(`/api/photos/${id}`, 'DELETE')
+/** Hapus foto lepas yang berumur lebih dari 15 menit. Respons: { deleted }. */
+export const deleteLoosePhotos = () => send('/api/photos/loose', 'DELETE')
+
+export const sessionZipUrl = (id) => `/api/sessions/${id}/zip`
+export const sessionsZipUrl = (ids) => `/api/sessions/zip?ids=${ids.join(',')}`
 
 /** Izinkan/cabut izin tamu mengedit sesi sendiri. Respons: { editAllowed, editsUsed, maxEdits }. */
 export const setSessionEdit = (id, allowed) =>

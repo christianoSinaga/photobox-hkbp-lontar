@@ -190,7 +190,22 @@ ssh -N -L 4000:localhost:4000 USER@IP-VPS
 Biarkan jendela itu terbuka, lalu buka `http://localhost:4000` (atau double-click `start.cmd`).
 Kunci admin tetap diminta. Pastikan server photobox lokal di laptop tidak sedang menyala.
 
-## 10. Memantau penyimpanan
+## 10. Memantau foto dan penyimpanan
+
+### Halaman Monitor (paling mudah)
+
+Buka **`https://admin.nhkbp-lontar.online/monitor`** dari laptop atau HP mana pun (masukkan kunci admin
+jika diminta). Halaman ini diperbarui otomatis setiap 5 detik:
+
+- **Ringkasan:** jumlah tamu (total dan hari ini), jumlah dan ukuran foto, **sisa disk** dengan perkiraan
+  "±N tamu lagi", waktu sesi terakhir, dan jumlah foto lepas.
+- **Galeri live:** sesi terbaru muncul sendiri dengan tanda **Baru**.
+- **Download ke laptop:** per foto, **ZIP satu sesi**, atau centang beberapa sesi lalu **Download ZIP**.
+- **Hapus:** satu foto, satu sesi, atau beberapa sesi sekaligus (selalu ada konfirmasi; **hapus = permanen**).
+  Tombol **Bersihkan** menghapus foto lepas (ter-upload tapi sesinya tidak jadi) yang berumur > 15 menit.
+- Klik foto sesi untuk melihat semua fotonya dan menyalakan/mematikan izin edit tamu.
+
+### Lewat terminal VPS
 
 Satu perintah untuk melihat semuanya (jalankan di VPS, dari folder proyek):
 
