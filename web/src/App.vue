@@ -16,16 +16,13 @@ import {
   createSession,
   uploadErrorMessage,
   goToLogin,
-  cleanInstagram,
-  isValidInstagram,
-  INSTAGRAM_MAX,
+  formatCode,
 } from "./lib/api.js";
 import { makeQr } from "./lib/qr.js";
 import { fatalError } from "./lib/fatal.js";
 import { EVENT } from "./lib/event.js";
 import EditorScreen from "./components/EditorScreen.vue";
 import TimerBadge from "./components/TimerBadge.vue";
-import HandleKeyboard from "./components/HandleKeyboard.vue";
 import OperatorPanel from "./components/OperatorPanel.vue";
 
 const SHOT_COUNT = 8;
@@ -36,7 +33,6 @@ const AFTER_LAST_SHOT_MS = 800;
 const MAX_RETAKES = 3;
 const REVIEW_SECONDS = 20;
 const EDIT_SECONDS = 40;
-const INSTAGRAM_SECONDS = 45;
 const RESULT_TIMEOUT_S = 60;
 const PREVIEW_WIDTH = 1280;
 
@@ -82,8 +78,7 @@ const processError = ref("");
 const resultBlob = shallowRef(null);
 const resultUrl = ref("");
 const sessionResult = ref(null);
-const instagram = ref(""); // username yang sedang diketik (tanpa "@")
-const savedInstagram = ref(null); // username yang dipakai saat menyimpan, atau null
+
 const qrDataUrl = ref("");
 const secondsLeft = ref(0); // sisa waktu fase yang punya timer (review, edit, result)
 
@@ -144,9 +139,6 @@ watch(phase, (p) => {
   // Waktu edit habis: hasil disimpan apa adanya supaya antrean tamu tetap jalan.
   else if (p === "edit")
     startPhaseTimer(EDIT_SECONDS, () => editorRef.value?.finish());
-  // Username wajib, tapi jika waktu habis foto tetap disimpan supaya antrean tamu jalan.
-  else if (p === "instagram")
-    startPhaseTimer(INSTAGRAM_SECONDS, () => submitInstagram(true));
   else if (p === "result") startPhaseTimer(RESULT_TIMEOUT_S, goHome);
 });
 
@@ -204,8 +196,6 @@ function resetSession() {
   tutorialLeft.value = 0;
   retakePicks.value = [];
   retakeUsed.value = false;
-  instagram.value = "";
-  savedInstagram.value = null;
 }
 
 function goHome() {
@@ -327,32 +317,6 @@ function onEditorSave(result) {
   edit = result;
   setResult(null);
   uploaded = { main: null, raw: [] };
-  phase.value = "instagram";
-}
-
-// ---------- Username Instagram (sebelum menyimpan) ----------
-
-const instagramValid = computed(() => isValidInstagram(instagram.value));
-
-function onInstagramInput(e) {
-  const cleaned = cleanInstagram(e.target.value);
-  instagram.value = cleaned;
-  e.target.value = cleaned;
-}
-
-function onInstagramKey(key) {
-  instagram.value = cleanInstagram(instagram.value + key);
-}
-
-function onInstagramBackspace() {
-  instagram.value = instagram.value.slice(0, -1);
-}
-
-/** Simpan dengan username. timeUp: waktu habis, simpan tanpa username jika belum valid. */
-function submitInstagram(timeUp = false) {
-  if (phase.value !== "instagram") return;
-  if (!instagramValid.value && !timeUp) return;
-  savedInstagram.value = instagramValid.value ? instagram.value : null;
   saveSession();
 }
 
@@ -393,7 +357,7 @@ async function saveSession() {
       if (my !== session) return;
       uploadProgress.value = i + 2;
     }
-    const res = await createSession(uploaded.main, uploaded.raw, savedInstagram.value);
+    const res = await createSession(uploaded.main, uploaded.raw);
     const qr = res.url ? await makeQr(res.url) : "";
     if (my !== session) return;
     sessionResult.value = res;
@@ -613,8 +577,8 @@ onBeforeUnmount(() => {
             <span class="num">5</span>
             <div>
               Lalu ada <b>{{ EDIT_SECONDS }} detik</b> untuk memilih bingkai,
-              foto, dan filter. Terakhir, ketik <b>username Instagram</b>-mu
-              supaya fotomu bisa dicari di website.
+              foto, dan filter. Setelah tersimpan, catat <b>kode 6 angka</b>
+              untuk mencari fotomu di website.
             </div>
           </li>
         </ol>
@@ -726,59 +690,6 @@ onBeforeUnmount(() => {
       @save="onEditorSave"
     />
 
-    <!-- ========== USERNAME INSTAGRAM ========== -->
-    <section v-else-if="phase === 'instagram'" class="instagram">
-      <div class="ig-card">
-        <header class="review-head">
-          <div>
-            <p class="eyebrow">Satu langkah lagi</p>
-            <h2 class="title">Ketik username Instagram-mu</h2>
-            <p class="muted">
-              Dipakai untuk mencari fotomu di website. Jika waktu habis, foto
-              tetap tersimpan.
-            </p>
-          </div>
-          <TimerBadge
-            :left="secondsLeft"
-            :total="INSTAGRAM_SECONDS"
-            label="Sisa waktu"
-          />
-        </header>
-
-        <label class="ig-field" :class="{ invalid: instagram && !instagramValid }">
-          <span class="at">@</span>
-          <input
-            :value="instagram"
-            :maxlength="INSTAGRAM_MAX"
-            inputmode="none"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            placeholder="username"
-            @input="onInstagramInput"
-            @keydown.enter="submitInstagram()"
-          />
-        </label>
-        <p v-if="instagram && !instagramValid" class="ig-hint">
-          Username tidak boleh diawali atau diakhiri titik, atau berisi titik
-          ganda.
-        </p>
-
-        <HandleKeyboard
-          @key="onInstagramKey"
-          @backspace="onInstagramBackspace"
-        />
-
-        <button
-          class="btn big ig-save"
-          :disabled="!instagramValid"
-          @click="submitInstagram()"
-        >
-          Simpan Foto
-        </button>
-      </div>
-    </section>
-
     <!-- ========== PROSES ========== -->
     <section v-else-if="phase === 'processing'" class="processing">
       <div v-if="!processError" class="progress-block">
@@ -819,10 +730,13 @@ onBeforeUnmount(() => {
             Foto berbingkai dan {{ previewShots.length }} foto asli<br />bisa
             diunduh lewat HP.
           </p>
-          <p v-if="savedInstagram && searchHost" class="search-hint">
-            Atau buka <b>{{ searchHost }}</b><br />lalu cari
-            <b>@{{ savedInstagram }}</b>
-          </p>
+          <div v-if="sessionResult?.code" class="code-card">
+            <span class="code-label">Kode fotomu</span>
+            <strong class="code">{{ formatCode(sessionResult.code) }}</strong>
+            <span v-if="searchHost" class="code-hint">
+              Cari fotomu kapan saja di <b>{{ searchHost }}</b>
+            </span>
+          </div>
         </template>
         <template v-else>
           <p class="eyebrow">Tersimpan</p>
@@ -831,6 +745,10 @@ onBeforeUnmount(() => {
             Link unduhan belum tersedia.<br />Minta operator menampilkan kode
             QR-nya nanti.
           </p>
+          <div v-if="sessionResult?.code" class="code-card">
+            <span class="code-label">Kode fotomu</span>
+            <strong class="code">{{ formatCode(sessionResult.code) }}</strong>
+          </div>
         </template>
         <button class="btn big" @click="goHome">Selesai</button>
         <div class="auto-return">
@@ -1451,82 +1369,37 @@ circle {
   flex-wrap: wrap;
 }
 
-/* ---------- Username Instagram ---------- */
+/* ---------- Kode foto di layar hasil ---------- */
 
-.instagram {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4vh 4vw;
-  overflow-y: auto;
-}
-
-.ig-card {
-  width: min(860px, 100%);
+.code-card {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}
-
-.ig-card .title {
-  margin: 8px 0 8px;
-}
-
-.ig-card p.muted {
-  margin: 0;
-  font-size: 1.1rem;
-}
-
-.ig-field {
-  display: flex;
-  align-items: center;
   gap: 4px;
-  padding: 0 22px;
-  border-radius: 16px;
-  border: 2px solid var(--line-strong);
-  background: var(--surface);
-}
-
-.ig-field:focus-within {
-  border-color: var(--gold);
-}
-
-.ig-field.invalid {
-  border-color: #e3928c;
-}
-
-.ig-field .at {
-  color: var(--gold);
-  font-size: 2.2rem;
-  font-weight: 700;
-}
-
-.ig-field input {
-  flex: 1;
-  min-width: 0;
-  padding: 18px 4px;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 2.2rem;
-  font-weight: 600;
-}
-
-.ig-hint {
-  margin: -6px 0 0;
-  color: #e3928c;
-}
-
-.ig-save {
-  width: 100%;
-}
-
-.search-hint {
-  padding: 12px 16px;
-  border-radius: 12px;
+  padding: 14px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--gold);
   background: var(--gold-soft);
+}
+
+.code-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.code {
+  font-size: clamp(2.4rem, 4.5vw, 3.6rem);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.code-hint {
+  color: var(--text-muted);
+  font-size: 1rem;
 }
 
 /* ---------- Proses ---------- */

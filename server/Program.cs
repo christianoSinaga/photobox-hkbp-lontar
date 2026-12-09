@@ -36,6 +36,7 @@ var storageDir = builder.Configuration["StorageDir"] is { Length: > 0 } dir
     ? Path.GetFullPath(dir)
     : app.Environment.ContentRootPath;
 var store = new PhotoStore(storageDir, app.Logger);
+var searchLimiter = new SearchLimiter();
 var config = new ConfigStore(Path.Combine(storageDir, "data", "config.json"));
 app.Logger.LogInformation("Foto disimpan di {SessionsDir} (satu folder per sesi)", store.SessionsDir);
 
@@ -173,23 +174,17 @@ api.MapPost("/sessions", (SessionRequest body) =>
     if (!PhotoIds.IsValid(body.Main) || photoIds.Count > MaxPhotosPerSession || !photoIds.All(PhotoIds.IsValid))
         return Results.BadRequest(new { error = "ID foto tidak valid." });
 
-    // Username IG opsional di API (kiosk tetap menyimpan foto tanpa username jika waktu habis),
-    // tapi jika diisi harus valid.
-    var instagram = InstagramHandle.Normalize(body.Instagram);
-    if (!string.IsNullOrWhiteSpace(body.Instagram) && instagram is null)
-        return Results.BadRequest(new { error = "Username Instagram tidak valid." });
-
-    var (id, error) = store.CreateSession(body.Main, photoIds, instagram);
-    if (id is null) return Results.BadRequest(new { error });
+    var (id, code, error) = store.CreateSession(body.Main, photoIds);
+    if (id is null || code is null) return Results.BadRequest(new { error });
 
     var baseUrl = config.PublicBaseUrl;
-    return Results.Ok(new PhotoCreated(id, baseUrl is null ? null : $"{baseUrl}/s/{id}"));
+    return Results.Ok(new SessionCreated(id, baseUrl is null ? null : $"{baseUrl}/s/{id}", code));
 });
 
-// q (opsional): saring username Instagram yang mengandung teks itu; "-" = hanya sesi tanpa username.
+// q (opsional): saring sesi yang kodenya diawali angka itu.
 api.MapGet("/sessions", (int? limit, string? q) =>
     store.ListSessions(Math.Clamp(limit ?? 60, 1, 500), q)
-        .Select(s => new SessionInfo(s.Id, s.Main.Id, s.Photos.Count, s.CreatedAt, s.EditAllowed, s.EditsUsed, s.Instagram)));
+        .Select(s => new SessionInfo(s.Id, s.Main.Id, s.Photos.Count, s.CreatedAt, s.EditAllowed, s.EditsUsed, s.Code)));
 
 // Admin mengizinkan (atau mencabut izin) tamu mengedit sendiri lewat link sesinya.
 api.MapPut("/sessions/{id}/edit", async (string id, EditPermissionRequest body) =>
@@ -225,7 +220,7 @@ api.MapGet("/sessions/{id}", (string id) =>
         Existing(Enumerable.Reverse(session.PreviousMains ?? [])),
         session.EditAllowed,
         session.EditsUsed,
-        session.Instagram));
+        session.Code));
 });
 
 // ZIP satu sesi, atau beberapa sesi sekaligus: /api/sessions/zip?ids=a,b,c (satu folder per sesi di dalam ZIP).
@@ -278,23 +273,30 @@ app.MapGet("/s/{id}", (string id) =>
             Existing(session.Photos),
             Existing(Enumerable.Reverse(session.PreviousMains ?? [])),
             GuestEditsLeft(session),
-            session.Instagram),
+            session.Code),
         "text/html; charset=utf-8");
 });
 
-// Halaman utama domain tamu ("/" di port publik): cari sesi berdasarkan username Instagram.
-// Harus cocok persis, supaya orang lain tidak bisa melihat-lihat foto semua tamu.
-app.MapGet("/cari", (string? u) =>
+// Halaman utama domain tamu ("/" di port publik): cari foto dengan kode 6 angka dari layar photobox.
+// Kode cocok = langsung ke halaman sesi. Percobaan gagal dibatasi (SearchLimiter) supaya kode tidak bisa ditebak massal.
+app.MapGet("/cari", (string? k, HttpContext ctx) =>
 {
-    var typed = u?.Trim();
-    var handle = InstagramHandle.Normalize(typed);
-    List<PublicPage.SearchResult> results = handle is null
-        ? []
-        : store.FindByInstagram(handle, 50)
-            .Where(s => store.GetPhotoPath(s.Main.Id) is not null)
-            .Select(s => new PublicPage.SearchResult(s.Id, s.Main.Id, s.CreatedAt, s.Photos.Count))
-            .ToList();
-    return Results.Content(PublicPage.RenderSearch(typed, handle, results), "text/html; charset=utf-8");
+    IResult Page(string? typed, PublicPage.SearchState state, int status = StatusCodes.Status200OK) =>
+        Results.Content(PublicPage.RenderSearch(typed, state), "text/html; charset=utf-8", statusCode: status);
+
+    var typed = k?.Trim();
+    if (string.IsNullOrEmpty(typed)) return Page(null, PublicPage.SearchState.Empty);
+    if (searchLimiter.IsBlocked(ctx))
+        return Page(typed, PublicPage.SearchState.Blocked, StatusCodes.Status429TooManyRequests);
+
+    var code = SessionCode.Normalize(typed);
+    var session = code is null ? null : store.FindByCode(code);
+    if (session is null || store.GetPhotoPath(session.Main.Id) is null)
+    {
+        searchLimiter.RecordFailure(ctx);
+        return Page(typed, code is null ? PublicPage.SearchState.Invalid : PublicPage.SearchState.NotFound);
+    }
+    return Results.Redirect($"/s/{session.Id}");
 });
 
 // ---------- Edit oleh tamu (hanya jika admin memberi izin untuk sesi itu) ----------
@@ -436,16 +438,17 @@ static bool TryNormalizeBaseUrl(string? input, out string? normalized)
 record ConfigDto(string? PublicBaseUrl);
 record PhotoCreated(string Id, string? Url);
 record PhotoInfo(string Id, DateTime CreatedAt);
-record SessionRequest(string? Main, List<string>? Photos, string? Instagram = null);
+record SessionRequest(string? Main, List<string>? Photos);
+record SessionCreated(string Id, string? Url, string Code);
 record SessionInfo(
-    string Id, string Main, int PhotoCount, DateTime CreatedAt, bool EditAllowed, int EditsUsed, string? Instagram);
+    string Id, string Main, int PhotoCount, DateTime CreatedAt, bool EditAllowed, int EditsUsed, string? Code);
 record EditPermissionRequest(bool Allowed);
 record EditPermission(bool EditAllowed, int EditsUsed, int MaxEdits);
 record GuestSession(bool Allowed, int EditsLeft, string Main, List<string> Photos);
 record GuestEditSaved(string Main, int EditsLeft);
 record SessionDetail(
     string Id, DateTime CreatedAt, string Folder, string Main, List<string> Photos,
-    List<string> PreviousMains, bool EditAllowed, int EditsUsed, string? Instagram);
+    List<string> PreviousMains, bool EditAllowed, int EditsUsed, string? Code);
 
 /// <summary>URL publik disimpan di memori dan di disk, supaya tetap ada setelah server restart.</summary>
 sealed class ConfigStore
@@ -498,7 +501,7 @@ static class PublicPage
     /// <param name="editsLeft">Sisa jatah simpan edit tamu; 0 = tombol edit tidak ditampilkan.</param>
     public static string RenderSession(
         string sessionId, string mainId, IReadOnlyList<string> photoIds,
-        IReadOnlyList<string> previousMainIds, int editsLeft, string? instagram)
+        IReadOnlyList<string> previousMainIds, int editsLeft, string? code)
     {
         static string Grid(IEnumerable<string> ids, string altPrefix) => string.Concat(ids.Select((id, i) => $$"""
                 <figure>
@@ -526,11 +529,17 @@ static class PublicPage
             {{Grid(previousMainIds, "Versi")}}
               </div>
             """;
-        var owner = instagram is null ? "" : $"""<p class="owner">@{WebUtility.HtmlEncode(instagram)}</p>""";
+        var codeBox = code is null ? "" : $$"""
+              <div class="code-box">
+                <span class="code-label">Kode fotomu</span>
+                <strong class="code">{{FormatCode(code)}}</strong>
+                <span class="code-note">Simpan kode ini untuk mencari fotomu lagi di <a href="/">halaman utama</a>.</span>
+              </div>
+            """;
         return Layout($$"""
-            {{owner}}
               <img class="photo" src="/f/{{mainId}}" alt="Foto Natal Remaja Naposo">
               <a class="btn" href="/d/{{mainId}}" download="natal-naposo-{{mainId}}.jpg">Download Foto</a>
+            {{codeBox}}
             {{edit}}
               <p class="hint"><strong>Pengguna iPhone:</strong> tekan lama foto, lalu pilih <strong>Simpan ke Foto</strong>.</p>
             {{others}}
@@ -538,78 +547,41 @@ static class PublicPage
             """);
     }
 
-    public sealed record SearchResult(string SessionId, string MainId, DateTime CreatedAt, int PhotoCount);
+    /// <summary>"482915" -> "482 915", lebih mudah dibaca dan dicatat.</summary>
+    public static string FormatCode(string code) => $"{code[..3]} {code[3..]}";
 
-    private static readonly CultureInfo Indonesian = TryCulture("id-ID");
-
-    private static CultureInfo TryCulture(string name)
-    {
-        try
-        {
-            return CultureInfo.GetCultureInfo(name);
-        }
-        catch (CultureNotFoundException)
-        {
-            return CultureInfo.InvariantCulture;
-        }
-    }
+    public enum SearchState { Empty, Invalid, NotFound, Blocked }
 
     /// <param name="typed">Teks yang diketik tamu (ditampilkan ulang di kotak pencarian).</param>
-    /// <param name="handle">Username hasil normalisasi; null jika kosong atau tidak valid.</param>
-    public static string RenderSearch(string? typed, string? handle, IReadOnlyList<SearchResult> results)
+    public static string RenderSearch(string? typed, SearchState state)
     {
-        var value = WebUtility.HtmlEncode(typed?.TrimStart('@') ?? "");
-        var shown = handle is null ? "" : WebUtility.HtmlEncode(handle);
-
-        string body;
-        if (string.IsNullOrEmpty(typed))
+        var value = WebUtility.HtmlEncode(typed ?? "");
+        var body = state switch
         {
-            body = """
-              <p class="note">Ketik username Instagram yang kamu isi saat berfoto di photobox.</p>
-            """;
-        }
-        else if (handle is null)
-        {
-            body = """
-              <p class="message">Username tidak valid. Gunakan huruf, angka, titik, atau garis bawah saja.</p>
-            """;
-        }
-        else if (results.Count == 0)
-        {
-            body = $$"""
-              <p class="message">Belum ada foto untuk <strong>@{{shown}}</strong>.</p>
-              <p class="note">Pastikan username sama persis seperti yang diketik di photobox.
-              Jika baru saja berfoto, coba lagi beberapa saat lagi.</p>
-            """;
-        }
-        else
-        {
-            var cards = string.Concat(results.Select(r => $$"""
-                <a class="result" href="/s/{{r.SessionId}}">
-                  <img src="/f/{{r.MainId}}" alt="" loading="lazy">
-                  <span class="result-info">
-                    <span class="result-date">{{r.CreatedAt.ToLocalTime().ToString("d MMMM yyyy, HH.mm", Indonesian)}}</span>
-                    <span class="result-count">{{r.PhotoCount}} foto asli + foto berbingkai</span>
-                    <span class="result-link">Lihat &amp; Download →</span>
-                  </span>
-                </a>
-
-            """));
-            body = $$"""
-              <p class="message">{{results.Count}} sesi foto untuk <strong>@{{shown}}</strong></p>
-              <div class="results">
-            {{cards}}
-              </div>
-            """;
-        }
+            SearchState.Invalid => """
+              <p class="message">Kode harus 6 angka, seperti yang tampil di layar photobox.</p>
+            """,
+            SearchState.NotFound => """
+              <p class="message">Kode tidak ditemukan.</p>
+              <p class="note">Periksa lagi 6 angka yang tampil di layar photobox. Jika baru saja berfoto,
+              coba lagi beberapa saat lagi.</p>
+            """,
+            SearchState.Blocked => """
+              <p class="message">Terlalu banyak percobaan.</p>
+              <p class="note">Tunggu sekitar 10 menit, lalu coba lagi. Kamu juga bisa memindai ulang kode QR
+              di layar photobox.</p>
+            """,
+            _ => """
+              <p class="note">Masukkan kode 6 angka yang tampil di layar photobox setelah kamu berfoto.</p>
+            """,
+        };
 
         return Layout($$"""
               <h2 class="search-title">Cari fotomu</h2>
               <form class="search" method="get" action="/cari" role="search">
                 <label class="search-field">
-                  <span class="at">@</span>
-                  <input name="u" value="{{value}}" placeholder="username instagram" maxlength="31"
-                         autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                  <input name="k" value="{{value}}" placeholder="6 angka" maxlength="7"
+                         inputmode="numeric" pattern="[0-9 ]*" autocomplete="off" required>
                 </label>
                 <button class="btn" type="submit">Cari</button>
               </form>
@@ -666,7 +638,14 @@ static class PublicPage
           .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
           figure { margin: 0; }
           figure img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; background: #000; }
-          .owner { margin: 0 0 12px; color: var(--gold); font-weight: 700; font-size: 1.05rem; }
+          .code-box {
+            display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 16px; padding: 16px;
+            border-radius: 14px; background: var(--surface); border: 1px solid var(--line); text-align: center;
+          }
+          .code-label { color: var(--muted); font-size: .8rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+          .code { font-size: 2rem; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+          .code-note { color: var(--muted); font-size: .85rem; }
+          .code-note a { color: var(--gold); }
           .search-title { margin: 8px 0 12px; }
           .search { margin-bottom: 20px; }
           .search .btn { margin-top: 10px; border: none; cursor: pointer; font: inherit; font-weight: 700; }
@@ -675,22 +654,12 @@ static class PublicPage
             background: var(--surface); border: 1px solid rgba(244,241,234,.22);
           }
           .search-field:focus-within { border-color: var(--gold); }
-          .at { color: var(--gold); font-weight: 700; font-size: 1.15rem; }
           .search-field input {
             flex: 1; min-width: 0; padding: 16px 4px; border: none; outline: none; background: transparent;
-            color: var(--text); font: inherit; font-size: 1.1rem;
+            color: var(--text); font: inherit; font-size: 1.6rem; font-weight: 700; letter-spacing: .3em; text-align: center;
           }
+          .search-field input::placeholder { font-size: 1.1rem; font-weight: 400; letter-spacing: normal; }
           .message { margin: 8px 0 12px; font-size: 1.05rem; }
-          .results { display: flex; flex-direction: column; gap: 12px; }
-          .result {
-            display: flex; gap: 14px; padding: 10px; border-radius: 14px; text-decoration: none; color: var(--text);
-            background: var(--surface); border: 1px solid var(--line);
-          }
-          .result img { width: 92px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: #000; flex: none; }
-          .result-info { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
-          .result-date { font-weight: 700; }
-          .result-count { color: var(--muted); font-size: .9rem; }
-          .result-link { color: var(--gold); font-weight: 700; font-size: .95rem; margin-top: 4px; }
           footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; text-align: center; }
         </style>
         </head>

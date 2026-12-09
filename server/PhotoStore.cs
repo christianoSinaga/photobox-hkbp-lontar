@@ -16,23 +16,23 @@ static partial class PhotoIds
     public static string New() => Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
 }
 
-/// <summary>Username Instagram tamu, disimpan tanpa "@" dan dalam huruf kecil.</summary>
-static partial class InstagramHandle
+/// <summary>Kode 6 angka per sesi, untuk mencari foto di halaman utama domain tamu.</summary>
+static partial class SessionCode
 {
-    // Aturan Instagram: huruf, angka, titik, garis bawah; maksimal 30 karakter; tidak diawali/diakhiri titik.
-    [GeneratedRegex(@"^[a-z0-9_](?:[a-z0-9._]{0,28}[a-z0-9_])?\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\d{6}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 
-    public static bool IsValid([NotNullWhen(true)] string? handle) =>
-        handle is { Length: > 0 and <= 30 } && Pattern().IsMatch(handle) && !handle.Contains("..", StringComparison.Ordinal);
+    public static bool IsValid([NotNullWhen(true)] string? code) => code is { Length: 6 } && Pattern().IsMatch(code);
 
-    /// <summary>Buang spasi dan "@" di depan, jadikan huruf kecil. Null jika kosong atau tidak valid.</summary>
+    /// <summary>Buang spasi dan tanda hubung (mis. "482 915" atau "482-915"). Null jika bukan 6 angka.</summary>
     public static string? Normalize(string? input)
     {
         if (string.IsNullOrWhiteSpace(input)) return null;
-        var handle = input.Trim().TrimStart('@').ToLowerInvariant();
-        return IsValid(handle) ? handle : null;
+        var code = string.Concat(input.Where(c => c is not (' ' or '-')));
+        return IsValid(code) ? code : null;
     }
+
+    public static string New() => RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
 }
 
 record StoredPhoto(string Id, string File);
@@ -41,7 +41,7 @@ record StoredPhoto(string Id, string File);
 /// <param name="PreviousMains">Versi foto berbingkai sebelumnya, dari yang tertua (asli kiosk) ke terbaru.</param>
 /// <param name="EditAllowed">Admin mengizinkan tamu mengedit sendiri lewat link-nya.</param>
 /// <param name="EditsUsed">Jumlah simpan oleh tamu sejak izin terakhir diberikan.</param>
-/// <param name="Instagram">Username Instagram tamu (tanpa "@"), untuk pencarian di halaman utama; null jika tidak diisi.</param>
+/// <param name="Code">Kode 6 angka untuk mencari sesi di halaman utama domain tamu (unik antar sesi).</param>
 record SessionManifest(
     string Id,
     DateTime CreatedAt,
@@ -50,7 +50,7 @@ record SessionManifest(
     List<StoredPhoto>? PreviousMains = null,
     bool EditAllowed = false,
     int EditsUsed = 0,
-    string? Instagram = null);
+    string? Code = null);
 
 enum GuestEditResult { Ok, NotFound, NotAllowed }
 
@@ -68,37 +68,38 @@ record StorageStats(
 /// <summary>
 /// Penyimpanan foto di disk:
 /// - photos/{id}.jpg: foto yang baru di-upload dan belum masuk sesi.
-/// - sessions/@{instagram}_{yyyy-MM-dd_HH-mm-ss}/ (atau tanpa-ig_...): satu folder per sesi berisi bingkai.jpg,
+/// - sessions/{kode}_{yyyy-MM-dd_HH-mm-ss}/: satu folder per sesi berisi bingkai.jpg,
 ///   foto-01.jpg, foto-02.jpg, ..., session.json, dan bingkai-edit-01.jpg, ... jika tamu mengedit sendiri.
-///   Folder format lama ({yyyy-MM-dd_HH-mm-ss}_{sessionId}) tetap dibaca.
+///   Folder format lama ({waktu}_{sessionId}, @{instagram}_{waktu}, tanpa-ig_{waktu}) tetap dibaca.
 /// Id sesi dan id foto disimpan di session.json; URL publik memakai id, lokasi file dicari lewat indeks di memori.
 /// </summary>
 sealed partial class PhotoStore
 {
     private const string ManifestName = "session.json";
     private const string TimestampFormat = "yyyy-MM-dd_HH-mm-ss";
-    private const string NoInstagramPrefix = "tanpa-ig";
 
     /// <summary>Batas simpan hasil edit tamu per izin; setelah itu izin otomatis mati.</summary>
     public const int MaxGuestEdits = 5;
 
     // Nama folder sesi yang dikenali. Folder lain di sessions/ diabaikan.
-    [GeneratedRegex(@"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-f0-9]{16}|(?:@[a-z0-9._]{1,30}|tanpa-ig)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{1,3})?)\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-f0-9]{16}|(?:\d{6}|@[a-z0-9._]{1,30}|tanpa-ig)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{1,3})?)\z", RegexOptions.CultureInvariant)]
     private static partial Regex SessionFolderPattern();
 
     // Nama file di dalam folder sesi. Dicek saat membaca manifest supaya tidak bisa keluar folder.
     [GeneratedRegex(@"^(bingkai(-edit-\d{2})?|foto-\d{2})\.jpg\z", RegexOptions.CultureInvariant)]
     private static partial Regex SessionFilePattern();
 
-    private sealed record SessionMeta(string? Instagram, DateTime CreatedAt);
+    private sealed record SessionMeta(string? Code, DateTime CreatedAt);
 
     private readonly string _photosDir;
     private readonly string _sessionsDir;
     private readonly ILogger _logger;
     private readonly ConcurrentDictionary<string, string> _photoPaths = new();
     private readonly ConcurrentDictionary<string, string> _sessionDirs = new();
-    // Username dan waktu per sesi, supaya daftar/pencarian tidak perlu membaca semua session.json.
+    // Kode dan waktu per sesi, supaya daftar/pencarian tidak perlu membaca semua session.json.
     private readonly ConcurrentDictionary<string, SessionMeta> _sessionMeta = new();
+    // Kode 6 angka -> id sesi (kode unik antar sesi).
+    private readonly ConcurrentDictionary<string, string> _codes = new();
     private readonly Lock _sessionLock = new();
     // Mengubah session.json yang sudah ada (izin edit, simpan hasil edit tamu, hapus) satu per satu.
     private readonly SemaphoreSlim _manifestLock = new(1, 1);
@@ -143,15 +144,13 @@ sealed partial class PhotoStore
             .ToList();
 
     /// <summary>
-    /// Buat sesi dan pindahkan foto-fotonya (yang masih lepas) ke folder sesi.
-    /// <paramref name="instagram"/> harus sudah dinormalisasi (lihat <see cref="InstagramHandle.Normalize"/>), atau null.
-    /// Mengembalikan id sesi, atau pesan error jika foto tidak valid.
+    /// Buat sesi dengan kode 6 angka baru, lalu pindahkan foto-fotonya (yang masih lepas) ke folder sesi.
+    /// Mengembalikan id dan kode sesi, atau pesan error jika foto tidak valid.
     /// </summary>
-    public (string? Id, string? Error) CreateSession(string mainId, IReadOnlyList<string> photoIds, string? instagram)
+    public (string? Id, string? Code, string? Error) CreateSession(string mainId, IReadOnlyList<string> photoIds)
     {
         var all = photoIds.Prepend(mainId).ToList();
-        if (all.Distinct().Count() != all.Count) return (null, "Foto yang sama dipakai lebih dari sekali.");
-        if (instagram is not null && !InstagramHandle.IsValid(instagram)) return (null, "Username Instagram tidak valid.");
+        if (all.Distinct().Count() != all.Count) return (null, null, "Foto yang sama dipakai lebih dari sekali.");
 
         lock (_sessionLock)
         {
@@ -160,18 +159,19 @@ sealed partial class PhotoStore
             {
                 var path = GetPhotoPath(id);
                 if (path is null || !string.Equals(Path.GetDirectoryName(path), _photosDir, StringComparison.OrdinalIgnoreCase))
-                    return (null, "Foto tidak ditemukan.");
+                    return (null, null, "Foto tidak ditemukan.");
             }
 
             string sessionId;
             do sessionId = PhotoIds.New(); while (_sessionDirs.ContainsKey(sessionId));
+            var code = NewCode();
             var createdAt = DateTime.UtcNow;
-            var folder = NewSessionFolder(createdAt, instagram);
+            var folder = NewSessionFolder(createdAt, code);
             Directory.CreateDirectory(folder);
 
             var main = new StoredPhoto(mainId, "bingkai.jpg");
             var photos = photoIds.Select((id, i) => new StoredPhoto(id, $"foto-{i + 1:00}.jpg")).ToList();
-            var manifest = new SessionManifest(sessionId, createdAt, main, photos, Instagram: instagram);
+            var manifest = new SessionManifest(sessionId, createdAt, main, photos, Code: code);
             var moved = new List<(string From, string To)>();
             try
             {
@@ -194,7 +194,7 @@ sealed partial class PhotoStore
 
             Register(manifest, folder);
             _statsCache = null;
-            return (sessionId, null);
+            return (sessionId, code, null);
         }
     }
 
@@ -270,21 +270,16 @@ sealed partial class PhotoStore
         }
     }
 
-    /// <summary>
-    /// Sesi terbaru untuk admin. <paramref name="query"/> (opsional) menyaring username Instagram yang
-    /// mengandung teks itu; "-" berarti hanya sesi tanpa username.
-    /// </summary>
+    /// <summary>Sesi terbaru untuk admin. <paramref name="query"/> (opsional) menyaring kode yang diawali angka itu.</summary>
     public List<SessionManifest> ListSessions(int take, string? query = null)
     {
-        var q = query?.Trim().TrimStart('@').ToLowerInvariant();
-        return ReadNewest(_sessionMeta.Where(s => string.IsNullOrEmpty(q)
-                || (q == "-" ? s.Value.Instagram is null : s.Value.Instagram?.Contains(q, StringComparison.Ordinal) == true)),
-            take);
+        var q = query is null ? "" : string.Concat(query.Where(char.IsAsciiDigit));
+        return ReadNewest(_sessionMeta.Where(s => q.Length == 0 || s.Value.Code?.StartsWith(q, StringComparison.Ordinal) == true), take);
     }
 
-    /// <summary>Sesi milik satu username Instagram (cocok persis), terbaru dulu. Untuk pencarian publik.</summary>
-    public List<SessionManifest> FindByInstagram(string handle, int take) =>
-        ReadNewest(_sessionMeta.Where(s => s.Value.Instagram == handle), take);
+    /// <summary>Sesi dengan kode ini (cocok persis), atau null. Untuk pencarian publik.</summary>
+    public SessionManifest? FindByCode(string code) =>
+        SessionCode.IsValid(code) && _codes.TryGetValue(code, out var sessionId) ? GetSession(sessionId) : null;
 
     private List<SessionManifest> ReadNewest(IEnumerable<KeyValuePair<string, SessionMeta>> sessions, int take) =>
         sessions
@@ -304,7 +299,7 @@ sealed partial class PhotoStore
             var manifest = ReadManifest(folder, sessionId);
             Directory.Delete(folder, recursive: true);
             _sessionDirs.TryRemove(sessionId, out _);
-            _sessionMeta.TryRemove(sessionId, out _);
+            if (_sessionMeta.TryRemove(sessionId, out var meta) && meta.Code is not null) _codes.TryRemove(meta.Code, out _);
             if (manifest is not null)
                 foreach (var photo in AllFiles(manifest)) _photoPaths.TryRemove(photo.Id, out _);
             _statsCache = null;
@@ -450,7 +445,8 @@ sealed partial class PhotoStore
     private void Register(SessionManifest manifest, string folder)
     {
         _sessionDirs[manifest.Id] = folder;
-        _sessionMeta[manifest.Id] = new SessionMeta(manifest.Instagram, manifest.CreatedAt);
+        _sessionMeta[manifest.Id] = new SessionMeta(manifest.Code, manifest.CreatedAt);
+        if (manifest.Code is not null) _codes[manifest.Code] = manifest.Id;
         foreach (var photo in AllFiles(manifest))
             _photoPaths[photo.Id] = Path.Combine(folder, photo.File);
     }
@@ -464,14 +460,21 @@ sealed partial class PhotoStore
         File.Move(tempPath, path, overwrite: true);
     }
 
+    /// <summary>Kode 6 angka yang belum dipakai sesi lain.</summary>
+    private string NewCode()
+    {
+        string code;
+        do code = SessionCode.New(); while (_codes.ContainsKey(code));
+        return code;
+    }
+
     /// <summary>
-    /// Folder baru: @{instagram}_{waktu lokal} atau tanpa-ig_{waktu lokal}. Jika (sangat jarang) sudah ada,
+    /// Folder baru: {kode}_{waktu lokal}. Jika (sangat jarang) sudah ada,
     /// diberi akhiran -2, -3, ... supaya tidak pernah menimpa sesi lain.
     /// </summary>
-    private string NewSessionFolder(DateTime createdAtUtc, string? instagram)
+    private string NewSessionFolder(DateTime createdAtUtc, string code)
     {
-        var name = $"{(instagram is null ? NoInstagramPrefix : "@" + instagram)}_"
-            + createdAtUtc.ToLocalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture);
+        var name = $"{code}_" + createdAtUtc.ToLocalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture);
         var folder = Path.Combine(_sessionsDir, name);
         for (var n = 2; Directory.Exists(folder); n++) folder = Path.Combine(_sessionsDir, $"{name}-{n}");
         return folder;
@@ -490,7 +493,7 @@ sealed partial class PhotoStore
             if (!File.Exists(path)) return null;
             var m = JsonSerializer.Deserialize<SessionManifest>(File.ReadAllText(path), JsonSerializerOptions.Web);
             if (m is null || !PhotoIds.IsValid(m.Id) || m.Main is null || m.Photos is null) return null;
-            if (m.Instagram is not null && !InstagramHandle.IsValid(m.Instagram)) return null;
+            if (m.Code is not null && !SessionCode.IsValid(m.Code)) return null;
             if (!AllFiles(m).All(p => p is not null && PhotoIds.IsValid(p.Id) && p.File is not null && SessionFilePattern().IsMatch(p.File)))
                 return null;
             return m;
@@ -525,6 +528,21 @@ sealed partial class PhotoStore
             {
                 _logger.LogWarning("Folder sesi {Folder} dilewati: id sesi {Id} sudah dipakai folder lain.", folder, manifest.Id);
                 continue;
+            }
+            // Sesi lama (sebelum ada kode) atau kode bentrok: diberi kode baru supaya tetap bisa dicari.
+            if (manifest.Code is null || _codes.ContainsKey(manifest.Code))
+            {
+                manifest = manifest with { Code = NewCode() };
+                try
+                {
+                    WriteManifest(folder, manifest);
+                    _logger.LogInformation("Sesi {Id} diberi kode {Code}.", manifest.Id, manifest.Code);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(e, "Kode untuk sesi {Id} gagal disimpan; sesi ini dilewati.", manifest.Id);
+                    continue;
+                }
             }
             Register(manifest, folder);
         }

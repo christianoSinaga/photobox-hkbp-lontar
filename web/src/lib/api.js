@@ -61,22 +61,18 @@ export const uploadPhoto = (blob) =>
   })
 
 /**
- * Kelompokkan foto template (main) + foto mentah ke satu sesi. Respons: { id, url }.
- * instagram: username tanpa "@" (huruf kecil), atau null jika tamu tidak mengisi.
+ * Kelompokkan foto template (main) + foto mentah ke satu sesi.
+ * Respons: { id, url, code } — code = kode 6 angka untuk mencari foto di halaman utama domain tamu.
  */
-export const createSession = (main, photos, instagram = null) =>
+export const createSession = (main, photos) =>
   request('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ main, photos, instagram }),
+    body: JSON.stringify({ main, photos }),
   })
 
-/** Bentuk username Instagram yang valid: huruf kecil, angka, titik, garis bawah; maks 30; tanpa titik di awal/akhir. */
-export const INSTAGRAM_MAX = 30
-export const cleanInstagram = (text) =>
-  text.toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9._]/g, '').slice(0, INSTAGRAM_MAX)
-export const isValidInstagram = (handle) =>
-  /^[a-z0-9_](?:[a-z0-9._]{0,28}[a-z0-9_])?$/.test(handle) && !handle.includes('..')
+/** "482915" -> "482 915" supaya mudah dibaca dan dicatat. */
+export const formatCode = (code) => (code ? `${code.slice(0, 3)} ${code.slice(3)}` : '')
 
 export const listSessionsFiltered = (limit, q) =>
   request(`/api/sessions?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`)

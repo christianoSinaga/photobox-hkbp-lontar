@@ -12,6 +12,7 @@ import {
   sessionZipUrl,
   sessionsZipUrl,
   goToLogin,
+  formatCode,
 } from '../lib/api.js'
 
 const POLL_MS = 5000
@@ -21,7 +22,7 @@ const NEW_BADGE_MS = 60_000
 const stats = ref(null)
 const sessions = ref([])
 const limit = ref(PAGE_SIZE)
-const filter = ref('') // saring username Instagram (sebagian nama juga cocok); "-" = tanpa username
+const filter = ref('') // saring sesi yang kodenya diawali angka ini
 let filterTimer = 0
 const lastUpdated = ref(null)
 const connectionError = ref('')
@@ -332,8 +333,8 @@ onBeforeUnmount(() => {
     <!-- ========== Daftar sesi ========== -->
     <section class="toolbar">
       <label class="filter">
-        <span>@</span>
-        <input v-model="filter" placeholder="cari username (ketik - untuk tanpa IG)" spellcheck="false" autocapitalize="none" @input="onFilterInput" />
+        <span>#</span>
+        <input v-model="filter" placeholder="cari kode foto" inputmode="numeric" maxlength="6" @input="onFilterInput" />
       </label>
       <label class="check">
         <input type="checkbox" :checked="allSelected" :disabled="!sessions.length" @change="toggleSelectAll" />
@@ -364,7 +365,7 @@ onBeforeUnmount(() => {
         </button>
         <div class="card-info">
           <span class="who">
-            <span class="handle" :class="{ none: !s.instagram }">{{ s.instagram ? `@${s.instagram}` : 'tanpa IG' }}</span>
+            <span class="handle" :class="{ none: !s.code }">{{ s.code ? formatCode(s.code) : 'tanpa kode' }}</span>
             <span class="time">{{ formatDate(s.createdAt) }}</span>
           </span>
           <span class="badges">
@@ -388,7 +389,7 @@ onBeforeUnmount(() => {
         <header class="sheet-head">
           <div>
             <p class="eyebrow">Sesi tamu</p>
-            <h2>{{ detail.instagram ? `@${detail.instagram}` : 'Tanpa username IG' }}</h2>
+            <h2>{{ detail.code ? `Kode ${formatCode(detail.code)}` : 'Sesi tamu' }}</h2>
             <p v-if="detail.createdAt" class="sub-date">{{ formatDate(detail.createdAt) }}</p>
             <p v-if="detail.folder" class="mono">{{ detail.folder }}</p>
           </div>

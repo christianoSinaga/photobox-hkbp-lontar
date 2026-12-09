@@ -9,13 +9,11 @@ Panduan untuk operator photobox. Tidak perlu bisa memprogram, cukup ikuti langka
 3. Diambil **8 foto**, masing-masing dengan hitungan mundur 5 detik.
 4. Tamu boleh **mengulang maksimal 3 foto** (sekali saja). Ada waktu 20 detik untuk memilih.
 5. Tamu mengedit selama **40 detik**: memilih bingkai, memilih foto untuk tiap kotak, menggeser,
-   membalik, memperbesar/memperkecil foto, dan memilih filter. Waktu habis = otomatis lanjut.
-6. Tamu **mengetik username Instagram** (tanpa "@") lewat keyboard di layar, lalu menekan **Simpan Foto**.
-   Ada waktu 45 detik; jika habis, foto tetap disimpan (tanpa username).
-7. Foto berbingkai dan ke-8 foto asli disimpan dalam **satu folder per tamu**, dinamai dengan username-nya.
-8. Di layar muncul **kode QR**. Tamu memindainya dengan HP untuk mendownload foto berbingkai
-   dan semua foto aslinya. Tamu juga bisa membuka **nhkbp-lontar.online** kapan saja dan mencari
-   fotonya dengan username Instagram (harus sama persis).
+   membalik, memperbesar/memperkecil foto, dan memilih filter. Waktu habis = hasil otomatis disimpan.
+6. Foto berbingkai dan ke-8 foto asli disimpan dalam **satu folder per tamu**.
+7. Di layar muncul **kode QR** dan **kode foto 6 angka** (mis. `482 915`). Tamu memindai QR dengan HP
+   untuk mendownload foto berbingkai dan semua foto aslinya. Kode 6 angka juga tampil di halaman fotonya.
+   Kapan saja, tamu bisa membuka **nhkbp-lontar.online** dan mengetik kode itu untuk menemukan fotonya lagi.
 
 Supaya HP tamu bisa membuka foto dari laptop ini, kita memakai fitur **Ports** di VS Code
 yang membuat alamat internet sementara. Karena itu **laptop harus tersambung ke internet**
@@ -237,8 +235,8 @@ Lalu:
 | HP tamu menampilkan halaman peringatan "developer tunnel" | Itu normal dari VS Code. Minta tamu menekan **Continue**. |
 | Aplikasi menampilkan "Terjadi kesalahan" | Sentuh **Muat Ulang**. |
 
-Foto setiap tamu tersimpan di folder sendiri di dalam **`server/sessions`**, dinamai username Instagram,
-tanggal, dan jam, misalnya `@nhkbplontar_2026-12-19_19-05-33` (tanpa username: `tanpa-ig_2026-12-19_19-05-33`). Isinya `bingkai.jpg` (foto berbingkai),
+Foto setiap tamu tersimpan di folder sendiri di dalam **`server/sessions`**, dinamai kode foto, tanggal,
+dan jam, misalnya `482915_2026-12-19_19-05-33`. Isinya `bingkai.jpg` (foto berbingkai),
 `foto-01.jpg` sampai `foto-08.jpg` (foto asli), dan `session.json` (jangan dihapus atau diubah).
 Folder **`server/photos`** hanya berisi foto yang belum selesai disimpan (misalnya tamu membatalkan di tengah jalan).
 Salin kedua folder ini ke flashdisk setelah acara sebagai cadangan.

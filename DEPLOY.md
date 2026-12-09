@@ -192,10 +192,13 @@ Kunci admin tetap diminta. Pastikan server photobox lokal di laptop tidak sedang
 
 ## 9a. Halaman pencarian untuk tamu (domain utama)
 
-`https://nhkbp-lontar.online` menampilkan halaman **"Cari fotomu"**. Tamu mengetik username Instagram yang
-diisi saat berfoto, lalu melihat dan mengunduh sesi fotonya. Hanya username yang **cocok persis** yang
-menampilkan hasil, jadi orang lain tidak bisa melihat-lihat foto semua tamu. Sesi yang disimpan tanpa username
-hanya bisa dibuka lewat QR atau dicari admin di halaman Monitor.
+`https://nhkbp-lontar.online` menampilkan halaman **"Cari fotomu"**. Tamu mengetik **kode foto 6 angka**
+yang tampil di layar photobox (dan di halaman fotonya), lalu langsung dibawa ke halaman fotonya untuk melihat
+dan mengunduh. Tidak ada daftar semua foto.
+
+Supaya kode tidak bisa ditebak massal, setiap perangkat/IP hanya boleh salah memasukkan kode **10 kali per
+10 menit** (lalu diminta menunggu). Tamu yang memasukkan kode dengan benar tidak terpengaruh.
+Admin bisa mencari sesi berdasarkan kode di halaman Monitor.
 
 Tombol **Edit Foto Sendiri** tetap hanya muncul jika admin menyalakan izinnya (lihat README bagian 6a).
 

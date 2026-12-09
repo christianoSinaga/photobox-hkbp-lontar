@@ -46,19 +46,19 @@ Admin (port 4000):
 - `GET /api/config`: `{ "publicBaseUrl": string | null }`
 - `PUT /api/config`: body `{ "publicBaseUrl": string | null }`, bisa diubah saat runtime tanpa restart.
 - `GET /api/photos`: daftar foto terbaru (id, waktu dibuat).
-- `POST /api/sessions`: body `{ "main": string, "photos": string[], "instagram": string | null }` berisi id foto
-  yang sudah di-upload (`main` = foto berbingkai, `photos` = semua foto asli sesi itu) dan username Instagram tamu
-  (boleh dengan/tanpa "@"; null jika tidak diisi; jika diisi tapi tidak valid = 400).
-  Respons: `{ "id": string, "url": string | null }`; `url` mengarah ke `/s/{id}`, atau null jika URL publik belum diatur.
-- `GET /api/sessions?limit=&q=`: daftar sesi terbaru (id, main, photoCount, createdAt, editAllowed, editsUsed, instagram),
-  untuk galeri operator. `q` menyaring username yang mengandung teks itu; `q=-` = hanya sesi tanpa username.
+- `POST /api/sessions`: body `{ "main": string, "photos": string[] }` berisi id foto yang sudah di-upload
+  (`main` = foto berbingkai, `photos` = semua foto asli sesi itu).
+  Respons: `{ "id": string, "url": string | null, "code": string }`; `url` mengarah ke `/s/{id}` (null jika URL publik
+  belum diatur); `code` = kode 6 angka acak untuk mencari foto di halaman utama domain tamu.
+- `GET /api/sessions?limit=&q=`: daftar sesi terbaru (id, main, photoCount, createdAt, editAllowed, editsUsed, code),
+  untuk galeri operator. `q` menyaring sesi yang kodenya diawali angka itu.
 - `PUT /api/sessions/{id}/edit`: body `{ "allowed": bool }`. Izinkan/cabut izin tamu mengedit sendiri.
   Respons `{ "editAllowed", "editsUsed", "maxEdits" }`. Menyalakan izin lagi mengulang jatah ke 0.
 
 Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/monitor.html` + `web/src/monitor/`):
 - `GET /api/stats`: `{ sessions, sessionsToday, photos, photoBytes, loosePhotos, loosePhotoBytes,
   diskTotalBytes, diskFreeBytes, lastSessionAt }` (di-cache 5 detik).
-- `GET /api/sessions/{id}`: detail `{ id, createdAt, folder, main, photos, previousMains, editAllowed, editsUsed }`.
+- `GET /api/sessions/{id}`: detail `{ id, createdAt, folder, main, photos, previousMains, editAllowed, editsUsed, code }`.
 - `GET /api/sessions/{id}/zip` dan `GET /api/sessions/zip?ids=a,b,c`: ZIP streaming (tanpa buffer di RAM/disk).
 - `DELETE /api/sessions/{id}`: hapus permanen satu sesi.
 - `DELETE /api/photos/{id}`: hapus permanen satu foto (foto lepas, foto asli, atau versi lama); foto berbingkai
@@ -66,14 +66,15 @@ Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/moni
 - `DELETE /api/photos/loose`: hapus foto lepas yang berumur > 15 menit. Respons `{ deleted }`.
 
 Publik (port 3000):
-- `GET /` dan `GET /cari?u={username}`: halaman utama domain tamu = pencarian sesi berdasarkan username Instagram.
-  Hanya hasil yang **cocok persis** (tanpa membedakan huruf besar/kecil, "@" boleh diketik) yang ditampilkan,
-  berisi foto berbingkai, tanggal, dan link ke `/s/{id}`. Tidak ada daftar semua sesi.
+- `GET /` dan `GET /cari?k={kode}`: halaman utama domain tamu = cari foto dengan kode 6 angka (spasi/tanda
+  hubung boleh). Kode cocok = redirect 302 ke `/s/{id}`. Tidak ada daftar sesi.
+  Percobaan GAGAL dibatasi `SearchLimiter.cs`: 10 per 10 menit per IP dan 300 per 10 menit total (lalu 429).
+  IP diambil dari `X-Forwarded-For` (entri terakhir) hanya jika koneksi datang dari alamat lokal/privat (Caddy/tunnel).
 - `GET /p/{id}`: halaman HTML mobile-friendly berisi foto, tombol "Download Foto",
   dan petunjuk untuk iPhone (tekan lama lalu Simpan ke Foto).
 - `GET /f/{id}`: file JPEG inline.
 - `GET /d/{id}`: file JPEG sebagai attachment, nama file `natal-naposo-{id}.jpg`.
-- `GET /s/{id}`: halaman sesi berisi foto berbingkai + tombol "Download Foto", tombol "Edit Foto Sendiri"
+- `GET /s/{id}`: halaman sesi berisi foto berbingkai + tombol "Download Foto", kode 6 angka sesi itu, tombol "Edit Foto Sendiri"
   (hanya jika izin edit aktif), semua foto asli sesi itu, dan "Versi sebelumnya" (foto berbingkai lama).
 
 Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `PhotoStore.MaxGuestEdits` = 5 kali simpan):
@@ -89,12 +90,12 @@ Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `Phot
   di SETIAP route yang menerima id, sebelum menyentuh file system.
 - Foto yang baru di-upload disimpan sementara di `server/photos/{id}.jpg`. Saat `POST /api/sessions`,
   semua foto sesi dipindahkan ke satu folder per sesi:
-  `server/sessions/@{instagram}_{yyyy-MM-dd_HH-mm-ss}/` (tanpa username: `tanpa-ig_{yyyy-MM-dd_HH-mm-ss}/`,
-  jika bentrok diberi akhiran `-2`, `-3`, ...) berisi `bingkai.jpg`, `foto-01.jpg`, `foto-02.jpg`, ... dan
-  `session.json` (id sesi, username, pemetaan id foto ke nama file). Logika ini ada di `server/PhotoStore.cs`.
-  Folder format lama `{yyyy-MM-dd_HH-mm-ss}_{sessionId}/` tetap dibaca. Indeks memakai id di `session.json`.
-- Username Instagram disimpan tanpa "@" dan huruf kecil; valid = huruf, angka, titik, garis bawah, maks 30,
-  tidak diawali/diakhiri titik, tanpa titik ganda (`InstagramHandle` di `PhotoStore.cs`, `isValidInstagram` di web).
+  `server/sessions/{kode}_{yyyy-MM-dd_HH-mm-ss}/` (jika bentrok diberi akhiran `-2`, `-3`, ...) berisi
+  `bingkai.jpg`, `foto-01.jpg`, `foto-02.jpg`, ... dan `session.json` (id sesi, kode, pemetaan id foto ke nama file).
+  Logika ini ada di `server/PhotoStore.cs`. Folder format lama (`{waktu}_{sessionId}/`, `@{instagram}_{waktu}/`,
+  `tanpa-ig_{waktu}/`) tetap dibaca. Indeks memakai id di `session.json`.
+- Kode sesi: 6 angka dari `RandomNumberGenerator` (`SessionCode`), unik antar sesi. Sesi lama tanpa kode
+  (atau kode bentrok) otomatis diberi kode baru saat server menyala, lalu disimpan ke `session.json`.
 - URL publik tetap memakai id foto; lokasi file dicari lewat indeks di memori yang dibangun saat server menyala.
   Foto yang sudah masuk sesi tidak boleh dipakai di sesi lain.
 - Id sesi memakai format dan validasi yang sama dengan id foto. Isi `session.json` divalidasi ulang saat dibaca:
@@ -103,9 +104,8 @@ Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `Phot
   `bingkai.jpg` asli dari kiosk tidak pernah ditimpa. `session.json` ditulis lewat file sementara (atomik).
 - Sesi format lama (`server/sessions/{id}.json` + foto di `server/photos/`) dipindahkan otomatis ke format folder
   saat server menyala.
-- Halaman publik yang menampilkan lebih dari satu foto hanya `/s/{id}` (foto dari sesi itu saja) dan hasil
-  pencarian `/cari` (hanya sesi milik username yang dicari, cocok persis). Tidak ada halaman publik yang
-  menampilkan daftar semua foto atau semua sesi, dan pencarian sebagian nama tidak tersedia untuk publik.
+- Satu-satunya halaman publik yang menampilkan lebih dari satu foto adalah `/s/{id}`, dan isinya hanya
+  foto dari sesi itu. Tidak ada halaman publik yang menampilkan daftar semua foto atau semua sesi.
 
 ## Format template
 Template ada di `web/public/templates/`. Setiap template terdiri dari PNG frame dengan
@@ -124,9 +124,8 @@ Beranda (preview template, tombol Mulai) → tutorial bersiap 15 detik (bisa dil
 8 foto dengan hitung mundur 5 detik per foto → pilih retake (timer 20 detik; sekali, maksimal 3 foto,
 foto baru menggantikan foto lama di posisi yang sama) → editor dengan timer `EDIT_SECONDS` (pilih bingkai,
 pilih foto per slot, geser posisi, balik horizontal/vertikal, zoom 100–300% per foto, filter; waktu habis =
-otomatis lanjut) → layar username Instagram (wajib; keyboard di layar `HandleKeyboard.vue`; timer 45 detik,
-waktu habis = disimpan tanpa username jika belum valid) → upload foto berbingkai + 8 foto asli →
-`POST /api/sessions` → QR ke `/s/{id}` + petunjuk mencari @username di domain publik (layar hasil 60 detik).
+otomatis disimpan) → upload foto berbingkai + 8 foto asli → `POST /api/sessions` → layar hasil 60 detik:
+QR ke `/s/{id}` + kode 6 angka (format "482 915") untuk mencari foto di domain publik.
 Konstanta waktu ada di bagian atas `web/src/App.vue`.
 
 ## Kamera

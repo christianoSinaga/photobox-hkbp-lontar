@@ -177,7 +177,7 @@ onMounted(refresh)
           <div class="gallery">
             <button v-for="p in photos" :key="p.id" class="thumb" @click="openPhoto(p)">
               <img :src="`/f/${p.main}`" loading="lazy" alt="" />
-              <span v-if="p.instagram" class="handle">@{{ p.instagram }}</span>
+              <span v-if="p.code" class="handle">Kode {{ p.code }}</span>
               <span>{{ formatTime(p.createdAt) }}</span>
               <span v-if="p.editAllowed" class="edit-badge">Edit aktif</span>
             </button>
