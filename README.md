@@ -174,6 +174,11 @@ Setiap template terdiri dari **dua file** di folder `web/public/templates/`:
 
 1. **Gambar bingkai PNG.** Bagian tempat foto harus **transparan (bolong)**.
    Ukuran gambar harus sama persis dengan `width` × `height` di file JSON.
+
+   > Jika tim desain menandai lubang foto dengan **kotak hitam** (bukan transparan), jalankan:
+   > `powershell -ExecutionPolicy Bypass -File tools\lubang-hitam-ke-transparan.ps1 -InputPath web\public\templates\nama.png -OutputPath web\public\templates\nama.png`
+   > Kotak hitam besar diubah menjadi transparan dan koordinat `slots` langsung dicetak (tinggal disalin ke JSON).
+   > Simpan dulu file aslinya (contoh: `tools\template-originals\`).
 2. **File JSON**, contohnya `natal-baru.json`:
 
    ```json
