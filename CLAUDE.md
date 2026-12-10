@@ -21,7 +21,7 @@ Kestrel mendengarkan di `http://localhost:4000` dan `http://localhost:3000`.
   Port 4000 boleh dibuka ke internet HANYA jika `AdminSecret` diisi (lihat "Kunci admin") dan HANYA lewat HTTPS.
 - Port 3000 = PUBLIK, di-forward ke internet lewat VS Code Ports (Dev Tunnels).
   Hanya boleh mengakses: GET `/` (diubah ke `/cari` di middleware), `/cari`, `/p/{id}`, `/f/{id}`, `/d/{id}`, `/s/{id}`, `/e/{id}`, `/e/{id}/session`,
-  GET aset editor tamu di `/g/...` (tanpa `..`), dan POST `/e/{id}/bingkai`. Aplikasi admin dan `/api` tetap 404.
+  GET aset editor tamu di `/g/...` (tanpa `..`, termasuk template aktif di `/g/templates/custom/...`), dan POST `/e/{id}/bingkai`. Aplikasi admin dan `/api` tetap 404.
 - Di VPS (Docker, lihat `DEPLOY.md`): server memakai `ListenAnyIP=true` di dalam container. Caddy (port 80/443,
   HTTPS otomatis) meneruskan `PHOTOBOX_SITE` ke port 3000 dan `PHOTOBOX_ADMIN_SITE` ke port 4000.
   Port 4000 mentah hanya di-publish ke `127.0.0.1` host (cadangan via SSH tunnel); jangan pernah `"4000:4000"`.
@@ -64,6 +64,20 @@ Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/moni
 - `DELETE /api/photos/{id}`: hapus permanen satu foto (foto lepas, foto asli, atau versi lama); foto berbingkai
   utama sesi ditolak 409 (hapus sesinya saja).
 - `DELETE /api/photos/loose`: hapus foto lepas yang berumur > 15 menit. Respons `{ deleted }`.
+
+Designer bingkai (halaman `GET /designer` = `wwwroot/designer.html`, sumber `web/designer.html` + `web/src/designer/`):
+- `GET /api/templates`: daftar template buatan designer `{ id, name, width, height, slots, mode, active, createdAt, updatedAt }`.
+  `slots[]` = `{ x, y, w, h, cut, radius }`; `cut` "dark" (hanya piksel hitam di kotak dijadikan transparan) atau
+  "rect" (seluruh kotak dikosongkan, `radius` = sudut membulat). `mode` "auto" atau "manual".
+- `POST /api/templates` dan `PUT /api/templates/{id}`: multipart `meta` (JSON `{ name, slots, mode, active }`),
+  `frame` (PNG dengan lubang transparan, dibuat di browser), `source` (PNG asli; wajib saat membuat). 1–8 slot, PNG maks 15 MB / 6000 px.
+- `PUT /api/templates/{id}/active` (`{ active }`), `DELETE /api/templates/{id}`,
+  `GET /api/templates/{id}/frame` dan `/source` (PNG untuk halaman designer).
+- Template AKTIF disajikan di `/templates/custom/index.json`, `/templates/custom/{id}.json|png` (port admin) dan
+  di bawah `/g/` yang sama (editor tamu, port publik). `web/src/lib/templates.js` menggabungkannya dengan index.json bawaan.
+  Data: `{StorageDir}/templates/{id}.png`, `{id}.source.png`, `{id}.json` (logika di `server/TemplateStore.cs`).
+- Desain dari Canva selalu menandai lubang foto dengan kotak hitam pekat; pengolahannya (deteksi, tongkat ajaib,
+  tepi anti-alias jadi semi-transparan) ada di `web/src/designer/frameCut.js`.
 
 Publik (port 3000):
 - `GET /` dan `GET /cari?k={kode}`: halaman utama domain tamu = cari foto dengan kode 6 angka (spasi/tanda
@@ -115,7 +129,8 @@ lubang transparan dan file JSON:
   "width": 1200, "height": 1800,
   "slots": [{ "x": 40, "y": 80, "w": 540, "h": 400 }] }
 ```
-Daftar template dibaca dari `web/public/templates/index.json` (array berisi path file JSON).
+Daftar template dibaca dari `web/public/templates/index.json` (array berisi path file JSON), ditambah template
+aktif buatan halaman designer (`/templates/custom/index.json`). Beranda kiosk memuat ulang daftar setiap kembali ke beranda.
 Foto digambar dengan crop cover (default di tengah; tamu bisa menggeser posisi crop di editor).
 Filter opsional hanya mengenai foto, lalu PNG frame digambar di atasnya. Hasil akhir berupa JPEG kualitas 0.92.
 

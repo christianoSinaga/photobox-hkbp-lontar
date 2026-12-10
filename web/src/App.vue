@@ -201,6 +201,23 @@ function resetSession() {
 function goHome() {
   resetSession();
   phase.value = "home";
+  refreshTemplates();
+}
+
+/**
+ * Muat ulang daftar template diam-diam (tanpa layar memuat), supaya bingkai baru dari halaman designer
+ * langsung muncul di beranda. Jika gagal, daftar lama tetap dipakai.
+ */
+async function refreshTemplates() {
+  if (templatesState.value !== "ready") return;
+  try {
+    const list = await loadTemplates();
+    if (!list.length || phase.value !== "home") return;
+    templates.value = list;
+    if (!list.some((t) => t.id === selectedTemplateId.value)) selectedTemplateId.value = list[0].id;
+  } catch (e) {
+    console.error(e);
+  }
 }
 
 /** Layar penuh di tablet (harus dipanggil dari sentuhan tamu). Di Chrome kiosk tidak berpengaruh. */

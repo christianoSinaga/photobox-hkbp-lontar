@@ -7,11 +7,13 @@ export default defineConfig({
     outDir: '../server/wwwroot',
     emptyOutDir: true,
     // Aplikasi kiosk + halaman monitor admin (/monitor). Editor tamu dibuild terpisah (vite.guest.config.js).
-    rollupOptions: { input: ['index.html', 'monitor.html'] },
+    rollupOptions: { input: ['index.html', 'monitor.html', 'designer.html'] },
   },
   server: {
     proxy: {
       '/api': 'http://localhost:4000',
+      // Template buatan designer (disimpan server). Halaman designer saat development: /designer.html
+      '/templates/custom': 'http://localhost:4000',
       // Thumbnail galeri operator memakai /f/{id}.
       '^/f/[a-f0-9]{16}$': 'http://localhost:4000',
       // Halaman kunci admin (hanya dipakai jika server dijalankan dengan AdminSecret).

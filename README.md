@@ -170,6 +170,26 @@ Ketentuan:
 
 ## 7. Menambah template (bingkai) baru
 
+### Cara termudah: halaman Desain Bingkai (tanpa build ulang)
+
+Buka **`http://localhost:4000/designer`** (atau tombol **Desain Bingkai** di halaman Monitor).
+
+1. Di Canva, tandai setiap tempat foto dengan **kotak hitam pekat** (`#000000`), maksimal 8 kotak, lalu unduh sebagai **PNG**.
+   Ukuran yang disarankan: 1200 × 1800 (grid) atau 600 × 1800 (strip). Kotak berasio 16:9 paling pas dengan foto kamera.
+2. Klik **Bingkai baru** dan pilih PNG tersebut, lalu pilih:
+   - **Otomatis**: sistem mencari kotak hitam dan menjadikannya lubang foto transparan.
+   - **Atur sendiri**: atur lubang foto dengan alat seperti Photoshop. Alatnya: Pilih & pindah (V), Kotak (M),
+     Tongkat ajaib (W, klik kotak hitam), Tangan (H / tahan Spasi), dan Zoom (Z / Ctrl+scroll). Tersedia juga snap,
+     kunci rasio, Undo (Ctrl+Z), dan isian angka X/Y/Lebar/Tinggi.
+3. Lihat hasilnya dengan **Preview foto**. Isi lubang dengan foto dari sesi yang sudah ada (**Pilih dari sesi**)
+   atau foto dari komputer.
+4. **Simpan**. Bingkai yang dicentang **Tampil di photobox** muncul di beranda photobox setelah sesi berikutnya selesai
+   (atau setelah halaman dimuat ulang), dan juga di editor tamu.
+
+Bingkai ini disimpan server di folder `server/templates/` (di VPS: volume `/data/templates`), bukan di `web/public`.
+
+### Cara manual (bingkai bawaan, ikut build)
+
 Setiap template terdiri dari **dua file** di folder `web/public/templates/`:
 
 1. **Gambar bingkai PNG.** Bagian tempat foto harus **transparan (bolong)**.

@@ -36,6 +36,7 @@ var storageDir = builder.Configuration["StorageDir"] is { Length: > 0 } dir
     ? Path.GetFullPath(dir)
     : app.Environment.ContentRootPath;
 var store = new PhotoStore(storageDir, app.Logger);
+var templates = new TemplateStore(storageDir, app.Logger);
 var searchLimiter = new SearchLimiter();
 var config = new ConfigStore(Path.Combine(storageDir, "data", "config.json"));
 app.Logger.LogInformation("Foto disimpan di {SessionsDir} (satu folder per sesi)", store.SessionsDir);
@@ -258,6 +259,55 @@ api.MapDelete("/photos/{id}", async (string id) => await store.DeletePhotoAsync(
     _ => Results.NotFound(),
 });
 
+// ---------- Designer (admin): bingkai buatan sendiri dari PNG (mis. Canva). Halaman: /designer ----------
+
+app.MapGet("/designer", () =>
+{
+    var page = Path.Combine(app.Environment.WebRootPath ?? "", "designer.html");
+    return File.Exists(page) ? Results.File(page, "text/html; charset=utf-8") : Results.NotFound();
+});
+
+api.MapGet("/templates", () => templates.List());
+
+api.MapGet("/templates/{id}/frame", (string id, HttpContext ctx) =>
+    TemplatePng(ctx, templates.Get(id) is null ? null : templates.FramePath(id)));
+
+api.MapGet("/templates/{id}/source", (string id, HttpContext ctx) =>
+    TemplatePng(ctx, templates.Get(id) is null ? null : templates.SourcePath(id)));
+
+// Tipe kembalian ditulis eksplisit supaya tidak dianggap RequestDelegate (yang membuang hasilnya).
+api.MapPost("/templates", Task<IResult> (HttpContext ctx) => SaveTemplateAsync(ctx, null));
+
+api.MapPut("/templates/{id}", async (string id, HttpContext ctx) =>
+    PhotoIds.IsValid(id) ? await SaveTemplateAsync(ctx, id) : Results.NotFound());
+
+api.MapPut("/templates/{id}/active", (string id, TemplateActiveRequest body) =>
+    templates.SetActive(id, body.Active) is { } t ? Results.Ok(t) : Results.NotFound());
+
+api.MapDelete("/templates/{id}", (string id) => templates.Delete(id) ? Results.NoContent() : Results.NotFound());
+
+// Template aktif untuk photobox (port admin) dan editor tamu (/g/..., port publik).
+// Melengkapi web/public/templates/index.json yang dibuild bersama aplikasi.
+var customTemplateFile = new Regex(@"^([a-f0-9]{16})\.(json|png)\z", RegexOptions.CultureInvariant);
+foreach (var prefix in new[] { "", "/g" })
+{
+    app.MapGet($"{prefix}/templates/custom/index.json", (HttpContext ctx) =>
+    {
+        ctx.Response.Headers.CacheControl = "no-cache";
+        return templates.List().Where(t => t.Active).Select(t => $"/templates/custom/{t.Id}.json");
+    });
+
+    app.MapGet(prefix + "/templates/custom/{file}", (string file, HttpContext ctx) =>
+    {
+        var match = customTemplateFile.Match(file);
+        var t = match.Success ? templates.Get(match.Groups[1].Value) : null;
+        if (t is null || !t.Active) return Results.NotFound();
+        if (match.Groups[2].Value == "png") return TemplatePng(ctx, templates.FramePath(t.Id));
+        ctx.Response.Headers.CacheControl = "no-cache";
+        return Results.Json(TemplateStore.ToPublicJson(t));
+    });
+}
+
 // ---------- Publik (port 3000, juga bisa diakses dari port 4000) ----------
 
 app.MapGet("/s/{id}", (string id) =>
@@ -424,6 +474,73 @@ async Task<(ReadOnlyMemory<byte> Jpeg, IResult? Error)> ReadJpegBodyAsync(HttpCo
     return (bytes, null);
 }
 
+/// <summary>PNG template dengan Last-Modified, supaya browser cukup memeriksa ulang (304) tanpa unduh ulang.</summary>
+static IResult TemplatePng(HttpContext ctx, string? path)
+{
+    if (path is null || !File.Exists(path)) return Results.NotFound();
+    ctx.Response.Headers.CacheControl = "no-cache";
+    var modified = File.GetLastWriteTimeUtc(path);
+    return Results.File(path, "image/png", lastModified: modified,
+        entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{modified.Ticks:x}\""));
+}
+
+/// <summary>
+/// Simpan template dari halaman designer. Form multipart: "meta" (JSON TemplateMeta), "frame" (PNG dengan lubang
+/// transparan) dan "source" (PNG asli; wajib untuk template baru, opsional saat memperbarui).
+/// </summary>
+async Task<IResult> SaveTemplateAsync(HttpContext ctx, string? id)
+{
+    if (!ctx.Request.HasFormContentType) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    var sizeFeature = ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();
+    if (sizeFeature is { IsReadOnly: false }) sizeFeature.MaxRequestBodySize = 2 * TemplateStore.MaxPngBytes + 1024 * 1024;
+
+    IFormCollection form;
+    try
+    {
+        form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+    }
+    catch (BadHttpRequestException e)
+    {
+        return Results.StatusCode(e.StatusCode);
+    }
+    catch (InvalidDataException)
+    {
+        return Results.BadRequest(new { error = "Form tidak valid." });
+    }
+
+    TemplateMeta? meta;
+    try
+    {
+        meta = JsonSerializer.Deserialize<TemplateMeta>(form["meta"].ToString(), JsonSerializerOptions.Web);
+    }
+    catch (JsonException)
+    {
+        meta = null;
+    }
+    if (meta is null) return Results.BadRequest(new { error = "Data bingkai tidak valid." });
+
+    var files = new Dictionary<string, byte[]?>();
+    foreach (var name in new[] { "frame", "source" })
+    {
+        var file = form.Files[name];
+        if (file is null || file.Length == 0)
+        {
+            files[name] = null;
+            continue;
+        }
+        if (file.Length > TemplateStore.MaxPngBytes)
+            return Results.BadRequest(new { error = $"File PNG maksimal {TemplateStore.MaxPngBytes / 1024 / 1024} MB." });
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, ctx.RequestAborted);
+        files[name] = buffer.ToArray();
+    }
+    if (files["frame"] is not { } frame) return Results.BadRequest(new { error = "PNG bingkai wajib dikirim." });
+
+    var (template, error) = templates.Save(id, meta, frame, files["source"]);
+    if (template is null) return error is null ? Results.NotFound() : Results.BadRequest(new { error });
+    return Results.Ok(template);
+}
+
 static bool TryNormalizeBaseUrl(string? input, out string? normalized)
 {
     normalized = null;
@@ -446,6 +563,7 @@ record EditPermissionRequest(bool Allowed);
 record EditPermission(bool EditAllowed, int EditsUsed, int MaxEdits);
 record GuestSession(bool Allowed, int EditsLeft, string Main, List<string> Photos);
 record GuestEditSaved(string Main, int EditsLeft);
+record TemplateActiveRequest(bool Active);
 record SessionDetail(
     string Id, DateTime CreatedAt, string Folder, string Main, List<string> Photos,
     List<string> PreviousMains, bool EditAllowed, int EditsUsed, string? Code);

@@ -127,3 +127,44 @@ export function uploadErrorMessage(e) {
     return 'Server tidak bisa dihubungi. Minta operator memeriksa server, lalu coba lagi.'
   return 'Foto gagal disimpan. Silakan coba lagi.'
 }
+
+// ---------- Designer bingkai (admin) ----------
+
+/** Template buatan designer: [{ id, name, width, height, slots, mode, active, createdAt, updatedAt }] */
+export const listCustomTemplates = () => request('/api/templates')
+
+export const customTemplateFrameUrl = (t) => `/api/templates/${t.id}/frame?v=${encodeURIComponent(t.updatedAt)}`
+export const customTemplateSourceUrl = (t) => `/api/templates/${t.id}/source?v=${encodeURIComponent(t.updatedAt)}`
+
+/**
+ * Simpan template baru (id null) atau perbarui. meta = { name, slots, mode, active };
+ * frame = Blob PNG dengan lubang transparan; source = Blob/File PNG asli (boleh null saat memperbarui).
+ * Error dari server ({ error }) dilempar sebagai Error dengan pesan itu.
+ */
+export async function saveCustomTemplate(id, meta, frame, source) {
+  const form = new FormData()
+  form.append('meta', JSON.stringify(meta))
+  form.append('frame', frame, 'frame.png')
+  if (source) form.append('source', source, 'source.png')
+  let res
+  try {
+    res = await fetch(id ? `/api/templates/${id}` : '/api/templates', { method: id ? 'PUT' : 'POST', body: form })
+  } catch {
+    throw new ApiError('network')
+  }
+  if (res.status === 400) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.error ?? 'Data bingkai ditolak server.')
+  }
+  if (!res.ok) throw new ApiError('http', res.status)
+  return res.json()
+}
+
+export const setCustomTemplateActive = (id, active) =>
+  request(`/api/templates/${id}/active`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ active }),
+  })
+
+export const deleteCustomTemplate = (id) => send(`/api/templates/${id}`, 'DELETE')

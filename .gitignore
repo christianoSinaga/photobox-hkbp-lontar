@@ -5,6 +5,7 @@ server/wwwroot/
 server/photos/
 server/sessions/
 server/data/
+server/templates/
 publish/
 
 # Pengaturan khusus VPS (dibuat manual di VPS, lihat DEPLOY.md)

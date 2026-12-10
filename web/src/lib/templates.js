@@ -29,8 +29,21 @@ function validate(t, path) {
   if (!ok) throw new Error(`Template tidak valid: ${path}`)
 }
 
-/** Daftar path JSON template dari index.json. */
-export const loadIndex = () => fetchJson(INDEX_URL)
+/** Template buatan designer (halaman /designer) yang aktif, disajikan server. */
+const CUSTOM_INDEX_URL = withBase('/templates/custom/index.json')
+
+/** Daftar path JSON template: bawaan (index.json) lalu buatan designer. */
+export async function loadIndex() {
+  const [builtIn, custom] = await Promise.all([
+    fetchJson(INDEX_URL),
+    // Template bawaan tetap jalan walau daftar buatan designer gagal dimuat.
+    fetchJson(CUSTOM_INDEX_URL).catch((e) => {
+      console.error(e)
+      return []
+    }),
+  ])
+  return [...builtIn, ...custom]
+}
 
 /** Satu template beserta gambar frame-nya. */
 export async function loadTemplate(path) {

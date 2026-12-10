@@ -285,6 +285,7 @@ onBeforeUnmount(() => {
         </span>
         <span v-else>Memuat…</span>
       </div>
+      <a class="btn small ghost" href="/designer">Desain Bingkai</a>
       <a class="btn small ghost" href="/">Buka Photobox</a>
     </header>
 
