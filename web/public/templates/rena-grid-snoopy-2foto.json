@@ -1,0 +1,22 @@
+{
+  "id": "rena-grid-snoopy-2foto",
+  "name": "Grid Snoopy · 2 Foto",
+  "group": "rena-grid-snoopy",
+  "frame": "/templates/rena-grid-snoopy-2foto.png",
+  "width": 1200,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 46,
+      "y": 100,
+      "w": 1108,
+      "h": 545
+    },
+    {
+      "x": 46,
+      "y": 677,
+      "w": 1108,
+      "h": 545
+    }
+  ]
+}

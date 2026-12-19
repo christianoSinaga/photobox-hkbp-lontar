@@ -1,0 +1,22 @@
+{
+  "id": "rena-grid-aurora-2foto",
+  "name": "Grid Aurora · 2 Foto",
+  "group": "rena-grid-aurora",
+  "frame": "/templates/rena-grid-aurora-2foto.png",
+  "width": 1200,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 42,
+      "y": 95,
+      "w": 1116,
+      "h": 555
+    },
+    {
+      "x": 42,
+      "y": 671,
+      "w": 1116,
+      "h": 556
+    }
+  ]
+}

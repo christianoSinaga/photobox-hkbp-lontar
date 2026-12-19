@@ -56,6 +56,8 @@ Admin (port 4000):
   Respons `{ "editAllowed", "editsUsed", "maxEdits" }`. Menyalakan izin lagi mengulang jatah ke 0.
 
 Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/monitor.html` + `web/src/monitor/`):
+- Bagian "Bingkai foto" (dibuka-tutup) menampilkan semua template bawaan + buatan designer yang aktif, dikelompokkan
+  per `group`; gambar baru dimuat saat bagian itu dibuka (`loadTemplateList()` di `web/src/lib/templates.js`).
 - `GET /api/stats`: `{ sessions, sessionsToday, photos, photoBytes, loosePhotos, loosePhotoBytes,
   diskTotalBytes, diskFreeBytes, lastSessionAt }` (di-cache 5 detik).
 - `GET /api/sessions/{id}`: detail `{ id, createdAt, folder, main, photos, previousMains, editAllowed, editsUsed, code }`.
@@ -125,21 +127,26 @@ Edit oleh tamu (port 3000; hanya jika admin mengizinkan sesi itu, maksimal `Phot
 Template ada di `web/public/templates/`. Setiap template terdiri dari PNG frame dengan
 lubang transparan dan file JSON:
 ```json
-{ "id": "natal-2x3", "name": "Natal Naposo 2x3", "frame": "/templates/natal-2x3.png",
+{ "id": "natal-2x3", "name": "Natal Naposo 2x3", "group": "natal-2x3", "frame": "/templates/natal-2x3.png",
   "width": 1200, "height": 1800,
   "slots": [{ "x": 40, "y": 80, "w": 540, "h": 400 }] }
 ```
+`group` (opsional, default = `id`) = id desain asal: varian dengan jumlah foto lain (mis. `rena-grid-santa-2foto`)
+memakai group yang sama. Beranda menampilkan satu kartu per group; editor hanya menawarkan template yang jumlah
+slotnya ≤ jumlah foto sesi, dan memilih varian dari group bingkai pilihan tamu (`pickTemplate`).
+Desain dari rekan (Canva) ada di `tools/template-originals/`; varian 2 foto hanya untuk desain grid.
 Daftar template dibaca dari `web/public/templates/index.json` (array berisi path file JSON), ditambah template
 aktif buatan halaman designer (`/templates/custom/index.json`). Beranda kiosk memuat ulang daftar setiap kembali ke beranda.
 Foto digambar dengan crop cover (default di tengah; tamu bisa menggeser posisi crop di editor).
 Filter opsional hanya mengenai foto, lalu PNG frame digambar di atasnya. Hasil akhir berupa JPEG kualitas 0.92.
 
 ## Alur sesi
-Beranda (preview template, tombol Mulai) → tutorial bersiap 15 detik (bisa dilewati) →
-8 foto dengan hitung mundur 5 detik per foto → pilih retake (timer 20 detik; sekali, maksimal 3 foto,
+Beranda (preview template, tombol Mulai) → pilih jumlah foto (`MAX_SHOTS` = 8; hanya jumlah yang punya bingkai
+muat yang ditampilkan; timer 30 detik lalu kembali ke beranda) → tutorial bersiap 15 detik (bisa dilewati) →
+N foto dengan hitung mundur 5 detik per foto → pilih retake (timer 20 detik; sekali, maksimal 3 foto,
 foto baru menggantikan foto lama di posisi yang sama) → editor dengan timer `EDIT_SECONDS` (pilih bingkai,
 pilih foto per slot, geser posisi, balik horizontal/vertikal, zoom 100–300% per foto, filter; waktu habis =
-otomatis disimpan) → upload foto berbingkai + 8 foto asli → `POST /api/sessions` → layar hasil 60 detik:
+otomatis disimpan) → upload foto berbingkai + semua foto asli → `POST /api/sessions` → layar hasil 60 detik:
 QR ke `/s/{id}` + kode 6 angka (format "482 915") untuk mencari foto di domain publik.
 Konstanta waktu ada di bagian atas `web/src/App.vue`.
 

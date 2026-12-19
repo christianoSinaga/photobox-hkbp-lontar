@@ -1,6 +1,7 @@
 {
   "id": "rena-grid-snoopy",
   "name": "Grid Snoopy",
+  "group": "rena-grid-snoopy",
   "frame": "/templates/rena-grid-snoopy.png",
   "width": 1200,
   "height": 1800,

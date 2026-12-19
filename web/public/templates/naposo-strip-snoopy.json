@@ -1,6 +1,7 @@
 {
   "id": "naposo-strip-snoopy",
   "name": "Strip Snoopy",
+  "group": "naposo-strip-snoopy",
   "frame": "/templates/naposo-strip-snoopy.png",
   "width": 600,
   "height": 1800,

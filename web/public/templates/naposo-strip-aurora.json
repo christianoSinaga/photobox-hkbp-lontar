@@ -1,6 +1,7 @@
 {
   "id": "naposo-strip-aurora",
   "name": "Strip Aurora",
+  "group": "naposo-strip-aurora",
   "frame": "/templates/naposo-strip-aurora.png",
   "width": 600,
   "height": 1800,

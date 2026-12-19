@@ -5,13 +5,15 @@ Panduan untuk operator photobox. Tidak perlu bisa memprogram, cukup ikuti langka
 ## Cara kerja singkat
 
 1. Tamu melihat pilihan bingkai di layar awal, lalu menekan **Mulai Foto**.
-2. Muncul petunjuk bersiap selama 15 detik (bisa dilewati dengan tombol **Saya Siap!**).
-3. Diambil **8 foto**, masing-masing dengan hitungan mundur 5 detik.
-4. Tamu boleh **mengulang maksimal 3 foto** (sekali saja). Ada waktu 20 detik untuk memilih.
-5. Tamu mengedit selama **40 detik**: memilih bingkai, memilih foto untuk tiap kotak, menggeser,
+2. Tamu memilih **mau foto berapa kali** (maksimal 8). Hanya jumlah yang punya bingkai yang cocok yang ditampilkan;
+   bingkai yang kotaknya lebih banyak dari jumlah foto tidak ditawarkan.
+3. Muncul petunjuk bersiap selama 15 detik (bisa dilewati dengan tombol **Saya Siap!**).
+4. Diambil foto sebanyak pilihan tadi, masing-masing dengan hitungan mundur 5 detik.
+5. Tamu boleh **mengulang maksimal 3 foto** (sekali saja). Ada waktu 20 detik untuk memilih.
+6. Tamu mengedit selama **40 detik**: memilih bingkai, memilih foto untuk tiap kotak, menggeser,
    membalik, memperbesar/memperkecil foto, dan memilih filter. Waktu habis = hasil otomatis disimpan.
-6. Foto berbingkai dan ke-8 foto asli disimpan dalam **satu folder per tamu**.
-7. Di layar muncul **kode QR** dan **kode foto 6 angka** (mis. `482 915`). Tamu memindai QR dengan HP
+7. Foto berbingkai dan semua foto asli disimpan dalam **satu folder per tamu**.
+8. Di layar muncul **kode QR** dan **kode foto 6 angka** (mis. `482 915`). Tamu memindai QR dengan HP
    untuk mendownload foto berbingkai dan semua foto aslinya. Kode 6 angka juga tampil di halaman fotonya.
    Kapan saja, tamu bisa membuka **nhkbp-lontar.online** dan mengetik kode itu untuk menemukan fotonya lagi.
 
@@ -216,7 +218,9 @@ Setiap template terdiri dari **dua file** di folder `web/public/templates/`:
    ```
 
    - `slots` adalah daftar lubang foto. `x`, `y` = posisi pojok kiri atas, `w`, `h` = lebar dan tinggi (dalam piksel).
-   - Jumlah `slots` maksimal 8, karena satu sesi mengambil 8 foto.
+   - Jumlah `slots` maksimal 8, karena satu sesi mengambil maksimal 8 foto.
+   - `group` (opsional) = id desain asal. Isi sama untuk varian satu desain (mis. versi 6 foto dan 2 foto),
+     supaya beranda hanya menampilkan satu kartu per desain dan editor memilih varian yang sesuai jumlah foto.
    - Minta tim desain mencatat koordinat lubang-lubang ini.
 
 Lalu:

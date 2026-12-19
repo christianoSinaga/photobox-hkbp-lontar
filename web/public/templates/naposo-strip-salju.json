@@ -1,6 +1,7 @@
 {
   "id": "naposo-strip-salju",
   "name": "Strip Kepingan Salju",
+  "group": "naposo-strip-salju",
   "frame": "/templates/naposo-strip-salju.png",
   "width": 600,
   "height": 1800,

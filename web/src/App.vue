@@ -8,7 +8,7 @@ import {
   onBeforeUnmount,
 } from "vue";
 import { useCamera } from "./composables/useCamera.js";
-import { loadTemplates } from "./lib/templates.js";
+import { loadTemplates, usableTemplates } from "./lib/templates.js";
 import { compose, canvasToJpeg, downscale, toDataUrl } from "./lib/compose.js";
 import {
   getConfig,
@@ -25,7 +25,8 @@ import EditorScreen from "./components/EditorScreen.vue";
 import TimerBadge from "./components/TimerBadge.vue";
 import OperatorPanel from "./components/OperatorPanel.vue";
 
-const SHOT_COUNT = 8;
+const MAX_SHOTS = 8; // tamu memilih jumlah foto di awal sesi, maksimal 8
+const COUNT_SECONDS = 30; // layar pilih jumlah foto; tidak disentuh = kembali ke beranda
 const TUTORIAL_SECONDS = 15;
 const SHOT_COUNTDOWN_SECONDS = 5;
 const BETWEEN_SHOTS_MS = 1200;
@@ -48,7 +49,7 @@ const {
   grab,
 } = useCamera();
 
-// home -> tutorial -> capture -> review -> [capture ulang] -> edit -> processing -> result
+// home -> count -> tutorial -> capture -> review -> [capture ulang] -> edit -> processing -> result
 const phase = ref("home");
 const templates = ref([]);
 const templatesState = ref("loading"); // loading | ready | error
@@ -59,6 +60,7 @@ const panelOpen = ref(false);
 
 const videoAspect = ref(16 / 9);
 const tutorialLeft = ref(0);
+const shotCount = ref(MAX_SHOTS);
 const shotIndex = ref(0);
 const thumbs = ref([]);
 const countdown = ref(0);
@@ -102,13 +104,34 @@ const canStart = computed(
     templates.value.length > 0,
 );
 const uploadTotal = computed(() => previewShots.value.length + 1);
+const maxRetakes = computed(() => Math.min(MAX_RETAKES, shotCount.value));
+
+// Beranda: satu kartu per desain (varian 2 foto dipilih otomatis sesuai jumlah foto).
+const homeTemplates = computed(() => {
+  const seen = new Set();
+  return templates.value.filter((t) => {
+    const g = t.group || t.id;
+    if (seen.has(g)) return false;
+    seen.add(g);
+    return true;
+  });
+});
+
+// Pilihan jumlah foto: hanya jumlah yang punya minimal satu bingkai yang muat.
+const countOptions = computed(() =>
+  Array.from({ length: MAX_SHOTS }, (_, i) => {
+    const n = i + 1;
+    return { n, frames: usableTemplates(templates.value, n).length };
+  }).filter((o) => o.frames > 0),
+);
+const minShots = computed(() => countOptions.value[0]?.n ?? MAX_SHOTS);
 const captureLabel = computed(() =>
   captureMode.value === "retake"
     ? {
         main: `Foto ulang ${queuePos.value + 1}`,
         sub: `dari ${captureQueue.value.length}`,
       }
-    : { main: `Foto ${shotIndex.value + 1}`, sub: `dari ${SHOT_COUNT}` },
+    : { main: `Foto ${shotIndex.value + 1}`, sub: `dari ${shotCount.value}` },
 );
 
 function onVideoMeta() {
@@ -135,6 +158,7 @@ function startPhaseTimer(seconds, onDone) {
 watch(phase, (p) => {
   clearPhaseTimers();
   if (p === "home") checkServer();
+  else if (p === "count") startPhaseTimer(COUNT_SECONDS, goHome);
   else if (p === "review") startPhaseTimer(REVIEW_SECONDS, continueToEdit);
   // Waktu edit habis: hasil disimpan apa adanya supaya antrean tamu tetap jalan.
   else if (p === "edit")
@@ -232,12 +256,24 @@ function enterFullscreen() {
   }
 }
 
-async function startSession() {
+/** Tombol Mulai di beranda: tamu memilih dulu berapa kali foto. */
+function openCount() {
   if (!canStart.value) return;
   enterFullscreen();
   keepAwake();
-  resetSession();
   notice.value = "";
+  phase.value = "count";
+}
+
+function chooseCount(n) {
+  if (phase.value !== "count" || !countOptions.value.some((o) => o.n === n)) return;
+  shotCount.value = n;
+  startSession();
+}
+
+async function startSession() {
+  if (!canStart.value) return;
+  resetSession();
   const my = session;
   phase.value = "tutorial";
   for (
@@ -256,18 +292,18 @@ function skipTutorial() {
 }
 
 /**
- * Ambil foto untuk indeks-indeks tertentu. Sesi awal: semua 8 foto. Retake: hanya foto yang dipilih,
+ * Ambil foto untuk indeks-indeks tertentu. Sesi awal: semua foto (sesuai jumlah pilihan tamu). Retake: hanya foto yang dipilih,
  * dan foto baru menggantikan foto lama di posisi yang sama.
  */
 async function runCapture(
   my,
-  indices = [...Array(SHOT_COUNT).keys()],
+  indices = [...Array(shotCount.value).keys()],
   retake = false,
 ) {
   captureMode.value = retake ? "retake" : "main";
   captureQueue.value = indices;
   if (retake) for (const i of indices) thumbs.value[i] = null;
-  else thumbs.value = Array(SHOT_COUNT).fill(null);
+  else thumbs.value = Array(shotCount.value).fill(null);
   phase.value = "capture";
 
   for (let k = 0; k < indices.length; k++) {
@@ -314,7 +350,7 @@ async function runCapture(
 function toggleRetake(i) {
   const picks = retakePicks.value;
   if (picks.includes(i)) retakePicks.value = picks.filter((p) => p !== i);
-  else if (picks.length < MAX_RETAKES) retakePicks.value = [...picks, i];
+  else if (picks.length < maxRetakes.value) retakePicks.value = [...picks, i];
 }
 
 function startRetake() {
@@ -529,9 +565,10 @@ onBeforeUnmount(() => {
         </p>
         <template v-else>
           <p v-if="notice" class="notice">{{ notice }}</p>
-          <button class="btn big" @click="startSession">Mulai Foto</button>
+          <button class="btn big" @click="openCount">Mulai Foto</button>
           <p class="meta muted">
-            {{ SHOT_COUNT }} foto · bingkai bisa diganti setelah berfoto
+            {{ minShots }}–{{ MAX_SHOTS }} foto · bingkai bisa diganti setelah
+            berfoto
           </p>
         </template>
       </div>
@@ -540,7 +577,7 @@ onBeforeUnmount(() => {
         <p class="eyebrow">Pilihan bingkai</p>
         <div class="previews">
           <button
-            v-for="t in templates"
+            v-for="t in homeTemplates"
             :key="t.id"
             class="preview"
             :class="{ selected: t.id === selectedTemplateId }"
@@ -559,11 +596,44 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <!-- ========== PILIH JUMLAH FOTO ========== -->
+    <section v-else-if="phase === 'count'" class="count-pick">
+      <div class="count-card glass">
+        <header class="count-head">
+          <div>
+            <p class="eyebrow">Sebelum mulai</p>
+            <h2 class="title">Mau foto berapa kali?</h2>
+            <p class="muted">Pilihan bingkai menyesuaikan jumlah fotomu.</p>
+          </div>
+          <TimerBadge
+            :left="secondsLeft"
+            :total="COUNT_SECONDS"
+            label="Waktu memilih"
+          />
+        </header>
+        <div class="count-grid">
+          <button
+            v-for="o in countOptions"
+            :key="o.n"
+            class="count-option"
+            @click="chooseCount(o.n)"
+          >
+            <span class="count-num">{{ o.n }}</span>
+            <span class="count-sub">foto</span>
+            <span class="count-frames">{{ o.frames }} bingkai</span>
+          </button>
+        </div>
+        <div class="count-footer">
+          <button class="btn big ghost" @click="goHome">Kembali</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ========== TUTORIAL (bersiap) ========== -->
     <section v-else-if="phase === 'tutorial'" class="tutorial">
       <div class="tutorial-card glass">
         <p class="eyebrow">Sebelum mulai</p>
-        <h2 class="title">Bersiap untuk {{ SHOT_COUNT }} foto</h2>
+        <h2 class="title">Bersiap untuk {{ shotCount }} foto</h2>
         <ol class="steps">
           <li>
             <span class="num">1</span>
@@ -586,7 +656,7 @@ onBeforeUnmount(() => {
             <span class="num">4</span>
             <div>
               Kurang pas? Kamu boleh
-              <b>mengulang maksimal {{ MAX_RETAKES }} foto</b> setelah semua
+              <b>mengulang maksimal {{ maxRetakes }} foto</b> setelah semua
               foto selesai.
             </div>
           </li>
@@ -627,7 +697,7 @@ onBeforeUnmount(() => {
       class="capture-bar"
       :style="viewportStyle"
     >
-      <div class="thumbs">
+      <div class="thumbs" :style="{ '--n': shotCount }">
         <div
           v-for="(thumb, i) in thumbs"
           :key="i"
@@ -653,7 +723,7 @@ onBeforeUnmount(() => {
           <p class="eyebrow">Semua foto selesai</p>
           <h2 class="title">Mau mengulang beberapa foto?</h2>
           <p class="muted">
-            Sentuh foto yang ingin diulang, maksimal {{ MAX_RETAKES }}.
+            Sentuh foto yang ingin diulang, maksimal {{ maxRetakes }}.
             Kesempatan ini hanya sekali.
           </p>
         </div>
@@ -671,7 +741,7 @@ onBeforeUnmount(() => {
           class="review-item"
           :class="{ picked: retakePicks.includes(i) }"
           :disabled="
-            !retakePicks.includes(i) && retakePicks.length >= MAX_RETAKES
+            !retakePicks.includes(i) && retakePicks.length >= maxRetakes
           "
           :style="{ aspectRatio: videoAspect }"
           @click="toggleRetake(i)"
@@ -1124,6 +1194,92 @@ circle {
   box-shadow: 0 0 0 4px rgba(163, 58, 55, 0.25);
 }
 
+/* ---------- Pilih jumlah foto ---------- */
+
+.count-pick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5vh 5vw;
+}
+
+.count-card {
+  width: min(1040px, 100%);
+  padding: 44px 52px;
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.count-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.count-head .title {
+  margin: 10px 0 8px;
+}
+
+.count-head p.muted {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.count-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+.count-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 22px 12px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: rgba(19, 33, 27, 0.7);
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    transform 0.12s;
+}
+
+.count-option:active {
+  transform: scale(0.97);
+  border-color: var(--gold);
+  background: rgba(201, 164, 92, 0.12);
+}
+
+.count-num {
+  font-size: clamp(3rem, 5vw, 4.2rem);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.count-sub {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.count-frames {
+  margin-top: 6px;
+  font-size: 0.95rem;
+  color: var(--text-muted);
+}
+
+.count-footer {
+  display: flex;
+  justify-content: flex-start;
+}
+
 /* ---------- Tutorial ---------- */
 
 .tutorial {
@@ -1232,13 +1388,16 @@ circle {
   padding: 0 3vw 3vh;
 }
 
-/* 8 thumbnail selalu muat: tinggi maksimal 10vh, tapi menyusut jika layar sempit. */
+/* Semua thumbnail (maksimal 8) selalu muat: tinggi maksimal 10vh, tapi menyusut jika layar sempit. */
 .thumbs {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
-  width: min(calc(100vw - 6vw - 140px), calc(10vh * var(--ar) * 8 + 56px));
+  width: min(
+    calc(100vw - 6vw - 140px),
+    calc(10vh * var(--ar) * var(--n, 8) + (var(--n, 8) - 1) * 8px)
+  );
   min-width: 0;
 }
 
@@ -1612,7 +1771,8 @@ circle {
     width: 94vw;
   }
 
-  .review-head {
+  .review-head,
+  .count-head {
     flex-direction: column;
   }
 
@@ -1665,7 +1825,8 @@ circle {
     padding: 4vh 4vw;
   }
 
-  .tutorial-card {
+  .tutorial-card,
+  .count-card {
     padding: 28px 24px;
   }
 

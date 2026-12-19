@@ -1,6 +1,7 @@
 {
   "id": "rena-grid-boneka-salju",
   "name": "Grid Boneka Salju",
+  "group": "rena-grid-boneka-salju",
   "frame": "/templates/rena-grid-boneka-salju.png",
   "width": 1200,
   "height": 1800,

@@ -1,6 +1,7 @@
 {
   "id": "rena-grid-aurora",
   "name": "Grid Aurora",
+  "group": "rena-grid-aurora",
   "frame": "/templates/rena-grid-aurora.png",
   "width": 1200,
   "height": 1800,

@@ -38,7 +38,8 @@ async function load() {
     }
     editsLeft.value = session.editsLeft
     const [loadedTemplates, images] = await Promise.all([
-      loadTemplates(),
+      // Hanya bingkai yang muat untuk jumlah foto sesi ini (hemat kuota HP tamu).
+      loadTemplates({ maxSlots: session.photos.length }),
       Promise.all(session.photos.map((id) => loadImage(`/f/${id}`))),
     ])
     templates.value = loadedTemplates

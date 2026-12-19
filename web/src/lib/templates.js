@@ -45,12 +45,41 @@ export async function loadIndex() {
   return [...builtIn, ...custom]
 }
 
-/** Satu template beserta gambar frame-nya. */
-export async function loadTemplate(path) {
+/** Data satu template (tanpa gambar). `group` = id desain asal; varian 2/1 foto berbagi group yang sama. */
+async function loadTemplateInfo(path) {
   const t = await fetchJson(withBase(path))
   validate(t, path)
-  const frame = withBase(t.frame)
-  return { ...t, frame, frameImage: await loadImage(frame) }
+  return { ...t, group: t.group || t.id, frame: withBase(t.frame) }
+}
+
+/** Semua template tanpa memuat gambar frame (untuk daftar di halaman monitor). `custom` = buatan designer. */
+export async function loadTemplateList() {
+  const [builtIn, custom] = await Promise.all([
+    fetchJson(INDEX_URL),
+    fetchJson(CUSTOM_INDEX_URL).catch(() => []),
+  ])
+  const load = (paths, isCustom) =>
+    Promise.allSettled(paths.map(loadTemplateInfo)).then((rs) =>
+      rs.flatMap((r) => (r.status === 'fulfilled' ? [{ ...r.value, custom: isCustom }] : [])),
+    )
+  return [...(await load(builtIn, false)), ...(await load(custom, true))]
+}
+
+/**
+ * Template untuk sejumlah foto: hanya yang jumlah slotnya muat. Jika template awal tidak muat,
+ * dipilih varian dari desain yang sama dengan slot terbanyak, lalu template mana pun yang muat.
+ */
+export function usableTemplates(templates, photoCount) {
+  return templates.filter((t) => t.slots.length <= photoCount)
+}
+
+export function pickTemplate(templates, preferredId, photoCount) {
+  const usable = usableTemplates(templates, photoCount)
+  const preferred = templates.find((t) => t.id === preferredId)
+  if (preferred && usable.includes(preferred)) return preferred
+  const best = (list) => list.reduce((a, b) => (b.slots.length > a.slots.length ? b : a), list[0])
+  const sameGroup = preferred ? usable.filter((t) => (t.group || t.id) === (preferred.group || preferred.id)) : []
+  return sameGroup.length ? best(sameGroup) : usable.length ? best(usable) : null
 }
 
 /**
@@ -90,12 +119,18 @@ function createDummyTemplate() {
   }
 }
 
-/** Memuat semua template dari index.json. Template yang rusak dilewati (dicatat di console). */
-export async function loadTemplates() {
+/**
+ * Memuat semua template dari index.json. Template yang rusak dilewati (dicatat di console).
+ * maxSlots: hanya muat gambar template yang slotnya muat (editor tamu di HP tidak perlu mengunduh semuanya).
+ */
+export async function loadTemplates({ maxSlots = Infinity } = {}) {
   let templates = []
   try {
     const paths = await loadIndex()
-    const results = await Promise.allSettled(paths.map(loadTemplate))
+    const infos = await Promise.allSettled(paths.map(loadTemplateInfo))
+    for (const r of infos) if (r.status === 'rejected') console.error(r.reason)
+    const wanted = infos.flatMap((r) => (r.status === 'fulfilled' && r.value.slots.length <= maxSlots ? [r.value] : []))
+    const results = await Promise.allSettled(wanted.map(async (t) => ({ ...t, frameImage: await loadImage(t.frame) })))
     for (const r of results) if (r.status === 'rejected') console.error(r.reason)
     templates = results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
   } catch (e) {

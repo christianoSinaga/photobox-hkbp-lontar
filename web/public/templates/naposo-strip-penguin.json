@@ -1,6 +1,7 @@
 {
   "id": "naposo-strip-penguin",
   "name": "Strip Penguin & Kucing",
+  "group": "naposo-strip-penguin",
   "frame": "/templates/naposo-strip-penguin.png",
   "width": 600,
   "height": 1800,

@@ -1,6 +1,7 @@
 {
   "id": "rena-grid-santa",
   "name": "Grid Merah Santa",
+  "group": "rena-grid-santa",
   "frame": "/templates/rena-grid-santa.png",
   "width": 1200,
   "height": 1800,

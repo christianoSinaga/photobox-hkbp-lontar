@@ -1,0 +1,22 @@
+{
+  "id": "rena-grid-boneka-salju-2foto",
+  "name": "Grid Boneka Salju · 2 Foto",
+  "group": "rena-grid-boneka-salju",
+  "frame": "/templates/rena-grid-boneka-salju-2foto.png",
+  "width": 1200,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 43,
+      "y": 95,
+      "w": 1114,
+      "h": 554
+    },
+    {
+      "x": 43,
+      "y": 672,
+      "w": 1114,
+      "h": 554
+    }
+  ]
+}

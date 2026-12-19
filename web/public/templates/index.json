@@ -5,8 +5,13 @@
   "/templates/naposo-strip-snoopy.json",
   "/templates/naposo-strip-salju.json",
   "/templates/rena-grid-december.json",
+  "/templates/rena-grid-december-2foto.json",
   "/templates/rena-grid-boneka-salju.json",
+  "/templates/rena-grid-boneka-salju-2foto.json",
   "/templates/rena-grid-santa.json",
+  "/templates/rena-grid-santa-2foto.json",
   "/templates/rena-grid-snoopy.json",
-  "/templates/rena-grid-aurora.json"
+  "/templates/rena-grid-snoopy-2foto.json",
+  "/templates/rena-grid-aurora.json",
+  "/templates/rena-grid-aurora-2foto.json"
 ]

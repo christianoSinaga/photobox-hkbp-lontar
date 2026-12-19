@@ -1,0 +1,22 @@
+{
+  "id": "rena-grid-december-2foto",
+  "name": "Grid Rajut December · 2 Foto",
+  "group": "rena-grid-december",
+  "frame": "/templates/rena-grid-december-2foto.png",
+  "width": 1200,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 60,
+      "y": 112,
+      "w": 1080,
+      "h": 521
+    },
+    {
+      "x": 60,
+      "y": 689,
+      "w": 1080,
+      "h": 521
+    }
+  ]
+}

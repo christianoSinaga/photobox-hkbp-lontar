@@ -3,6 +3,7 @@ import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vu
 import { DEFAULT_TRANSFORM, MIN_ZOOM, MAX_ZOOM, drawComposition, panTransform } from '../lib/compose.js'
 import { FILTERS, filterCss } from '../lib/filters.js'
 import TimerBadge from './TimerBadge.vue'
+import { usableTemplates, pickTemplate } from '../lib/templates.js'
 
 const ZOOM_STEP = 0.25
 
@@ -19,7 +20,9 @@ const props = defineProps({
 })
 const emit = defineEmits(['save'])
 
-const template = shallowRef(props.templates.find((t) => t.id === props.initialTemplateId) ?? props.templates[0])
+// Hanya bingkai yang jumlah kotaknya muat untuk jumlah foto yang diambil.
+const usable = computed(() => usableTemplates(props.templates, props.shots.length))
+const template = shallowRef(pickTemplate(props.templates, props.initialTemplateId, props.shots.length) ?? props.templates[0])
 const assignment = ref([]) // assignment[slot] = indeks foto
 const transforms = ref([]) // transforms[slot] = posisi, zoom, dan arah balik foto di slot itu
 const activeSlot = ref(0)
@@ -262,7 +265,7 @@ onBeforeUnmount(() => {
           <p class="hint">Pilih bingkai. Foto yang sudah dipilih tetap dipertahankan.</p>
           <div class="grid themes">
             <button
-              v-for="t in templates"
+              v-for="t in usable"
               :key="t.id"
               class="option"
               :class="{ selected: t.id === template.id }"

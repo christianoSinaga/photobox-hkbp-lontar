@@ -1,0 +1,22 @@
+{
+  "id": "rena-grid-santa-2foto",
+  "name": "Grid Merah Santa · 2 Foto",
+  "group": "rena-grid-santa",
+  "frame": "/templates/rena-grid-santa-2foto.png",
+  "width": 1200,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 38,
+      "y": 121,
+      "w": 1116,
+      "h": 552
+    },
+    {
+      "x": 38,
+      "y": 695,
+      "w": 1116,
+      "h": 553
+    }
+  ]
+}

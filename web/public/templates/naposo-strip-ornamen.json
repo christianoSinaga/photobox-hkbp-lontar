@@ -1,6 +1,7 @@
 {
   "id": "naposo-strip-ornamen",
   "name": "Strip Ornamen Natal",
+  "group": "naposo-strip-ornamen",
   "frame": "/templates/naposo-strip-ornamen.png",
   "width": 600,
   "height": 1800,

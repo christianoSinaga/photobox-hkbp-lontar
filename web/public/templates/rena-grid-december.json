@@ -1,6 +1,7 @@
 {
   "id": "rena-grid-december",
   "name": "Grid Rajut December",
+  "group": "rena-grid-december",
   "frame": "/templates/rena-grid-december.png",
   "width": 1200,
   "height": 1800,
