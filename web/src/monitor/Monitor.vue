@@ -14,7 +14,6 @@ import {
   goToLogin,
   formatCode,
 } from '../lib/api.js'
-import { loadTemplateList } from '../lib/templates.js'
 
 const POLL_MS = 5000
 const PAGE_SIZE = 48
@@ -250,39 +249,6 @@ function confirmDeleteLoose() {
   )
 }
 
-// ---------- Bingkai foto (bawaan + buatan designer yang aktif) ----------
-
-const framesOpen = ref(false)
-const frameList = ref(null) // null = belum dimuat
-const framesError = ref('')
-
-// Dikelompokkan per desain: varian (mis. 6 foto dan 2 foto) dari desain yang sama tampil berdampingan.
-const frameGroups = computed(() => {
-  const groups = new Map()
-  for (const t of frameList.value ?? []) {
-    const g = t.group || t.id
-    if (!groups.has(g)) groups.set(g, { id: g, name: t.name, custom: t.custom, items: [] })
-    groups.get(g).items.push(t)
-  }
-  for (const g of groups.values()) g.items.sort((a, b) => b.slots.length - a.slots.length)
-  return [...groups.values()]
-})
-
-async function loadFrames() {
-  framesError.value = ''
-  try {
-    frameList.value = await loadTemplateList()
-  } catch (e) {
-    console.error(e)
-    framesError.value = 'Daftar bingkai gagal dimuat.'
-  }
-}
-
-function onFramesToggle(e) {
-  framesOpen.value = e.target.open
-  if (framesOpen.value) loadFrames()
-}
-
 // ---------- Siklus ----------
 
 function onKey(e) {
@@ -364,48 +330,6 @@ onBeforeUnmount(() => {
         </span>
       </div>
     </section>
-
-    <!-- ========== Bingkai foto ========== -->
-    <details class="frames" @toggle="onFramesToggle">
-      <summary>
-        <span class="frames-title">Bingkai foto</span>
-        <span v-if="frameList" class="frames-count">
-          {{ frameGroups.length }} desain · {{ frameList.length }} bingkai
-        </span>
-        <span class="frames-hint">yang bisa dipilih tamu di photobox</span>
-      </summary>
-      <div v-if="framesOpen" class="frames-body">
-        <p v-if="framesError" class="banner danger">{{ framesError }}</p>
-        <div v-else-if="!frameList" class="loading"><span class="spinner"></span> Memuat bingkai…</div>
-        <p v-else-if="!frameList.length" class="empty">Belum ada bingkai.</p>
-        <div v-else class="frame-groups">
-          <article v-for="g in frameGroups" :key="g.id" class="frame-group">
-            <header>
-              <span class="frame-name">{{ g.name }}</span>
-              <span v-if="g.custom" class="badge">Designer</span>
-            </header>
-            <div class="frame-items">
-              <a
-                v-for="t in g.items"
-                :key="t.id"
-                class="frame-item"
-                :href="t.frame"
-                target="_blank"
-                rel="noopener"
-                :title="`${t.name} · ${t.width}×${t.height}`"
-              >
-                <img :src="t.frame" loading="lazy" decoding="async" alt="" />
-                <span>{{ t.slots.length }} foto</span>
-              </a>
-            </div>
-          </article>
-        </div>
-        <div class="frames-actions">
-          <button class="btn small ghost" @click="loadFrames">Muat Ulang</button>
-          <a class="btn small ghost" href="/designer">Tambah / Ubah di Designer</a>
-        </div>
-      </div>
-    </details>
 
     <!-- ========== Daftar sesi ========== -->
     <section class="toolbar">
@@ -707,119 +631,6 @@ h1 {
 }
 
 /* ---------- Daftar ---------- */
-
-/* ---------- Bingkai foto ---------- */
-
-.frames {
-  margin-bottom: 24px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.frames summary {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  padding: 16px 18px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.frames summary::-webkit-details-marker {
-  display: none;
-}
-
-.frames summary::before {
-  content: '▸';
-  color: var(--gold);
-  transition: transform 0.15s;
-}
-
-.frames[open] summary::before {
-  transform: rotate(90deg);
-}
-
-.frames-title {
-  font-weight: 700;
-}
-
-.frames-count {
-  color: var(--gold);
-  font-size: 0.95rem;
-}
-
-.frames-hint {
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-.frames-body {
-  padding: 0 18px 18px;
-}
-
-.frame-groups {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-  gap: 14px;
-}
-
-.frame-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-}
-
-.frame-group header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.frame-name {
-  font-weight: 600;
-  font-size: 0.95rem;
-}
-
-.frame-items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.frame-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  text-decoration: none;
-}
-
-.frame-item img {
-  height: 170px;
-  max-width: 100%;
-  object-fit: contain;
-  border-radius: 4px;
-  /* Lubang foto transparan ditampilkan sebagai kotak-kotak, supaya terlihat jelas. */
-  background: repeating-conic-gradient(#3a4a43 0% 25%, #2a3832 0% 50%) 0 0 / 16px 16px;
-}
-
-.frame-item:hover span {
-  color: var(--gold);
-}
-
-.frames-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 16px;
-}
 
 .toolbar {
   display: flex;

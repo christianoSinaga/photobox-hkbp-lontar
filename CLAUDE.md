@@ -56,8 +56,6 @@ Admin (port 4000):
   Respons `{ "editAllowed", "editsUsed", "maxEdits" }`. Menyalakan izin lagi mengulang jatah ke 0.
 
 Monitor admin (halaman `GET /monitor` = `wwwroot/monitor.html`, sumber `web/monitor.html` + `web/src/monitor/`):
-- Bagian "Bingkai foto" (dibuka-tutup) menampilkan semua template bawaan + buatan designer yang aktif, dikelompokkan
-  per `group`; gambar baru dimuat saat bagian itu dibuka (`loadTemplateList()` di `web/src/lib/templates.js`).
 - `GET /api/stats`: `{ sessions, sessionsToday, photos, photoBytes, loosePhotos, loosePhotoBytes,
   diskTotalBytes, diskFreeBytes, lastSessionAt }` (di-cache 5 detik).
 - `GET /api/sessions/{id}`: detail `{ id, createdAt, folder, main, photos, previousMains, editAllowed, editsUsed, code }`.
@@ -78,6 +76,8 @@ Designer bingkai (halaman `GET /designer` = `wwwroot/designer.html`, sumber `web
 - Template AKTIF disajikan di `/templates/custom/index.json`, `/templates/custom/{id}.json|png` (port admin) dan
   di bawah `/g/` yang sama (editor tamu, port publik). `web/src/lib/templates.js` menggabungkannya dengan index.json bawaan.
   Data: `{StorageDir}/templates/{id}.png`, `{id}.source.png`, `{id}.json` (logika di `server/TemplateStore.cs`).
+- Halaman designer juga menampilkan bingkai bawaan (`web/public/templates/`) sebagai daftar hanya-lihat,
+  dikelompokkan per `group` (`loadTemplateList()` di `web/src/lib/templates.js`).
 - Desain dari Canva selalu menandai lubang foto dengan kotak hitam pekat; pengolahannya (deteksi, tongkat ajaib,
   tepi anti-alias jadi semi-transparan) ada di `web/src/designer/frameCut.js`.
 

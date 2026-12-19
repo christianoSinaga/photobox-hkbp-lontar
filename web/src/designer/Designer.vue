@@ -1,5 +1,6 @@
 <script setup>
-import { nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { loadTemplateList } from '../lib/templates.js'
 import FrameEditor from './FrameEditor.vue'
 import { detectHoles, MAX_SLOTS } from './frameCut.js'
 import { loadSourceFile, loadSourceUrl, nameFromFile } from './source.js'
@@ -36,6 +37,34 @@ async function loadList() {
   } catch (e) {
     if (e.unauthorized) return goToLogin()
     listState.value = 'error'
+  }
+}
+
+// ---------- Bingkai bawaan (web/public/templates, hanya dilihat) ----------
+
+const builtIn = ref([])
+const builtInState = ref('loading') // loading | ready | error
+
+// Dikelompokkan per desain: varian (mis. 6 foto dan 2 foto) dari desain yang sama tampil berdampingan.
+const builtInGroups = computed(() => {
+  const groups = new Map()
+  for (const t of builtIn.value) {
+    const g = t.group || t.id
+    if (!groups.has(g)) groups.set(g, { id: g, name: t.name, items: [] })
+    groups.get(g).items.push(t)
+  }
+  for (const g of groups.values()) g.items.sort((a, b) => b.slots.length - a.slots.length)
+  return [...groups.values()]
+})
+
+async function loadBuiltIn() {
+  builtInState.value = 'loading'
+  try {
+    builtIn.value = (await loadTemplateList()).filter((t) => !t.custom)
+    builtInState.value = 'ready'
+  } catch (e) {
+    console.error(e)
+    builtInState.value = 'error'
   }
 }
 
@@ -152,7 +181,10 @@ function backToList() {
   loadList()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  loadList()
+  loadBuiltIn()
+})
 </script>
 
 <template>
@@ -240,6 +272,42 @@ onMounted(loadList)
         Daftar bingkai gagal dimuat. <button class="link" @click="loadList">Coba lagi</button>
       </p>
 
+      <section class="built-in">
+        <h2>
+          Bingkai bawaan
+          <span v-if="builtInState === 'ready'" class="muted small">
+            {{ builtInGroups.length }} desain · {{ builtIn.length }} bingkai · selalu tampil di photobox
+          </span>
+        </h2>
+        <p v-if="builtInState === 'loading'" class="muted"><span class="spinner"></span> Memuat bingkai bawaan…</p>
+        <p v-else-if="builtInState === 'error'" class="muted">
+          Bingkai bawaan gagal dimuat. <button class="link" @click="loadBuiltIn">Coba lagi</button>
+        </p>
+        <p v-else-if="!builtIn.length" class="muted">Belum ada bingkai bawaan.</p>
+        <div v-else class="grid">
+          <article v-for="g in builtInGroups" :key="g.id" class="card">
+            <div class="variants">
+              <a
+                v-for="t in g.items"
+                :key="t.id"
+                class="variant"
+                :href="t.frame"
+                target="_blank"
+                rel="noopener"
+                :title="`${t.name} · ${t.width}×${t.height}`"
+              >
+                <div class="thumb frame-bg"><img :src="t.frame" :alt="t.name" loading="lazy" /></div>
+                <span class="muted small">{{ t.slots.length }} foto</span>
+              </a>
+            </div>
+            <div class="info">
+              <strong>{{ g.name }}</strong>
+              <span class="muted small">{{ g.items[0].width }}×{{ g.items[0].height }} · bawaan</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
       <section class="guide surface">
         <h2>Cara menyiapkan desain di Canva</h2>
         <ol>
@@ -251,7 +319,10 @@ onMounted(loadList)
           <li>Setelah disimpan dengan "Tampil di photobox", bingkai muncul di beranda photobox setelah sesi berikutnya selesai,
             juga di editor tamu.</li>
         </ol>
-        <p class="muted small">Bingkai bawaan (dari folder <code>web/public/templates/</code>) tidak tampil di sini dan tetap dipakai photobox.</p>
+        <p class="muted small">
+          Bingkai bawaan (folder <code>web/public/templates/</code>) hanya bisa dilihat di sini. PNG asli dari Canva ada di
+          <code>tools/template-originals/</code>; unggah lewat "Bingkai baru" jika ingin mengubahnya.
+        </p>
       </section>
     </template>
   </div>
@@ -393,6 +464,53 @@ h1 {
 .info {
   display: grid;
   gap: 2px;
+}
+
+.built-in {
+  margin-bottom: 24px;
+}
+
+.built-in h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 8px 0 14px;
+  font-size: 1.2rem;
+}
+
+.built-in h2 .small {
+  font-weight: 400;
+}
+
+.variants {
+  display: flex;
+  gap: 10px;
+}
+
+.variant {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.variant .thumb {
+  display: block;
+  width: 100%;
+}
+
+.variant .thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.variant:hover .small {
+  color: var(--gold);
 }
 
 .toggle {
