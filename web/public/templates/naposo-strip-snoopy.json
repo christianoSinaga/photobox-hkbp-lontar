@@ -1,0 +1,33 @@
+{
+  "id": "naposo-strip-snoopy",
+  "name": "Strip Snoopy",
+  "frame": "/templates/naposo-strip-snoopy.png",
+  "width": 600,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 37,
+      "y": 35,
+      "w": 526,
+      "h": 300
+    },
+    {
+      "x": 37,
+      "y": 363,
+      "w": 526,
+      "h": 300
+    },
+    {
+      "x": 38,
+      "y": 690,
+      "w": 526,
+      "h": 300
+    },
+    {
+      "x": 37,
+      "y": 1018,
+      "w": 526,
+      "h": 300
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "id": "naposo-strip-ornamen",
+  "name": "Strip Ornamen Natal",
+  "frame": "/templates/naposo-strip-ornamen.png",
+  "width": 600,
+  "height": 1800,
+  "slots": [
+    {
+      "x": 40,
+      "y": 87,
+      "w": 526,
+      "h": 300
+    },
+    {
+      "x": 40,
+      "y": 418,
+      "w": 526,
+      "h": 300
+    },
+    {
+      "x": 40,
+      "y": 750,
+      "w": 526,
+      "h": 300
+    },
+    {
+      "x": 40,
+      "y": 1112,
+      "w": 526,
+      "h": 300
+    }
+  ]
+}

@@ -175,13 +175,111 @@ const intRect = (s, width, height) => {
   return { x0, y0, x1, y1 }
 }
 
-/** cut "dark": piksel hitam di dalam kotak -> transparan, tepi anti-alias -> semi-transparan. */
+/** Jari-jari "opening": hitam yang lebih tipis dari 2 × OPEN_RADIUS + 1 piksel dianggap milik hiasan. */
+const OPEN_RADIUS = 2
+
+/** Minimum (erode) atau maksimum (dilate) biner per baris lalu per kolom, jendela (2r+1)², di dalam w × h. */
+function morph(mask, w, h, r, erode) {
+  const pass = (input, output, len, count, stride, step) => {
+    for (let line = 0; line < count; line++) {
+      const base = line * stride
+      // Jumlah piksel bernilai 1 di jendela geser; di luar kotak dihitung 0.
+      let sum = 0
+      for (let k = 0; k < Math.min(r, len); k++) sum += input[base + k * step]
+      for (let k = 0; k < len; k++) {
+        if (k + r < len) sum += input[base + (k + r) * step]
+        if (k - r - 1 >= 0) sum -= input[base + (k - r - 1) * step]
+        output[base + k * step] = erode ? (sum === 2 * r + 1 ? 1 : 0) : sum > 0 ? 1 : 0
+      }
+    }
+  }
+  const tmp = new Uint8Array(w * h)
+  const res = new Uint8Array(w * h)
+  pass(mask, tmp, w, h, w, 1) // per baris
+  pass(tmp, res, h, w, 1, w) // per kolom
+  return res
+}
+
+/**
+ * Piksel lubang di dalam kotak (koordinat lokal w × h): area hitam BESAR yang menyatu (kotak hitam Canva).
+ * Hitam milik hiasan yang tipis (garis luar, tulisan) atau terpisah dan kecil (mata, kancing) tidak ikut,
+ * supaya hiasan yang menimpa kotak tetap utuh di atas foto.
+ */
+function holeRegion(dark, w, h) {
+  const eroded = morph(dark, w, h, OPEN_RADIUS, true)
+  // Hanya bagian besar yang dipakai (lubang bisa terbelah hiasan, mis. pita di tengah kotak).
+  const keep = new Uint8Array(w * h)
+  const seen = new Uint8Array(w * h)
+  const queue = new Int32Array(w * h)
+  const minSize = Math.max(64, w * h * 0.02)
+  for (let start = 0; start < w * h; start++) {
+    if (!eroded[start] || seen[start]) continue
+    const r = flood(start, w, h, (p) => eroded[p] === 1, seen, queue)
+    if (r.count < minSize) continue
+    // Isi ulang komponen ini ke keep (flood menandai seen; ulangi dari start dengan penanda baru).
+    let head = 0
+    let tail = 0
+    queue[tail++] = start
+    keep[start] = 1
+    while (head < tail) {
+      const p = queue[head++]
+      const x = p % w
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (q < 0 || q >= w * h || keep[q] || !eroded[q]) continue
+        keep[q] = 1
+        queue[tail++] = q
+      }
+    }
+  }
+  // Kembalikan bentuk tepinya (dilate), tapi hanya pada piksel yang memang hitam.
+  const grown = morph(keep, w, h, OPEN_RADIUS, false)
+  for (let p = 0; p < w * h; p++) grown[p] &= dark[p]
+  return grown
+}
+
+/** Hitam kecil sejauh ini (piksel) dari bidang hiasan yang tebal dianggap bagian hiasan (mata, garis luar). */
+const DECOR_NEAR = 6
+/** Margin di luar kotak yang ikut dilihat untuk mengenali hiasan yang sebagian berada di luar kotak. */
+const DECOR_MARGIN = 12
+
+/**
+ * cut "dark": lubang hitam di dalam kotak -> transparan, tepi anti-alias -> semi-transparan.
+ * Yang jadi transparan: (1) area hitam besar yang menyatu (holeRegion), dan (2) hitam kecil/tipis yang TIDAK
+ * menempel pada bidang hiasan yang tebal, mis. celah di antara garis kepingan salju atau tali gantungan.
+ * Hitam yang menempel pada hiasan tebal (mata dan garis luar Snoopy, kancing) tetap hitam.
+ */
 function cutDark(src, out, width, height, s) {
   const { x0, y0, x1, y1 } = intRect(s, width, height)
-  const isHole = (x, y) => {
-    const i = (y * width + x) * 4
-    return src[i + 3] < 128 || (src[i] <= DARK_MAX && src[i + 1] <= DARK_MAX && src[i + 2] <= DARK_MAX)
-  }
+  if (x1 <= x0 || y1 <= y0) return
+  // Jendela kerja = kotak + margin (dibatasi tepi gambar).
+  const wx0 = Math.max(0, x0 - DECOR_MARGIN)
+  const wy0 = Math.max(0, y0 - DECOR_MARGIN)
+  const ww = Math.min(width, x1 + DECOR_MARGIN) - wx0
+  const wh = Math.min(height, y1 + DECOR_MARGIN) - wy0
+  const darkPx = (i) => src[i + 3] < 128 || (src[i] <= DARK_MAX && src[i + 1] <= DARK_MAX && src[i + 2] <= DARK_MAX)
+  const dark = new Uint8Array(ww * wh) // hitam di jendela
+  const darkIn = new Uint8Array(ww * wh) // hitam di dalam kotak saja
+  for (let y = 0; y < wh; y++)
+    for (let x = 0; x < ww; x++) {
+      const gx = wx0 + x
+      const gy = wy0 + y
+      const d = darkPx((gy * width + gx) * 4) ? 1 : 0
+      dark[y * ww + x] = d
+      darkIn[y * ww + x] = d && gx >= x0 && gx < x1 && gy >= y0 && gy < y1 ? 1 : 0
+    }
+  const big = holeRegion(darkIn, ww, wh)
+  // Bidang hiasan tebal: bukan hitam, di DALAM kotak (latar di luar kotak tidak melindungi tepi lubang),
+  // dan lolos erosi (garis tipis seperti tali atau kepingan salju tidak termasuk).
+  const notDark = new Uint8Array(ww * wh)
+  for (let y = Math.max(0, y0 - wy0); y < y1 - wy0; y++)
+    for (let x = Math.max(0, x0 - wx0); x < x1 - wx0; x++) notDark[y * ww + x] = 1 - dark[y * ww + x]
+  const decor = morph(morph(notDark, ww, wh, OPEN_RADIUS, true), ww, wh, OPEN_RADIUS + DECOR_NEAR, false)
+  const hole = new Uint8Array(ww * wh)
+  for (let p = 0; p < hole.length; p++) hole[p] = darkIn[p] && (big[p] || !decor[p]) ? 1 : 0
+
+  const local = (x, y) => (y - wy0) * ww + (x - wx0)
+  const isHole = (x, y) => x >= x0 && y >= y0 && x < x1 && y < y1 && hole[local(x, y)] === 1
+  const isDark = (x, y) => darkPx((y * width + x) * 4)
   const luma = (i) => Math.max(src[i], src[i + 1], src[i + 2])
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
@@ -190,6 +288,7 @@ function cutDark(src, out, width, height, s) {
         out[i + 3] = 0
         continue
       }
+      if (isDark(x, y)) continue // hitam milik hiasan: biarkan
       // Piksel tepi: bersebelahan dengan lubang. Warna aslinya = campuran hitam dan warna bingkai di sisi
       // seberangnya (ref). Ubah menjadi warna ref dengan alpha sebanding kecerahannya.
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -198,7 +297,7 @@ function cutDark(src, out, width, height, s) {
         if (nx < x0 || ny < y0 || nx >= x1 || ny >= y1 || !isHole(nx, ny)) continue
         const rx = x - dx
         const ry = y - dy
-        if (rx < 0 || ry < 0 || rx >= width || ry >= height || isHole(rx, ry)) break
+        if (rx < 0 || ry < 0 || rx >= width || ry >= height || isDark(rx, ry)) break
         const j = (ry * width + rx) * 4
         const lr = luma(j)
         const lp = luma(i)
